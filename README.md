@@ -110,7 +110,7 @@ sota-tts-cepat/
 
 Dibangun sebagai alat bantu produksi harian untuk konten edukasi & visual dokumenter di YouTube.
 
-* **YouTube:** [@shouttashort](https://youtube.com/@shouttashort) *(sesuaikan link channel utamamu)*
+* **YouTube:** [@shouttashort](https://youtube.com/@shouttashort) 
 * **Threads:** [@username-threads](https://threads.net/@username-threads)
 
 ---
