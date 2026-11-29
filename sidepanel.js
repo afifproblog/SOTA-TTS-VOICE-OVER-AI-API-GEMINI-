@@ -1,10 +1,19 @@
-// sidepanel.js - SOTA TTS Cepat (diturunkan dari SOTA Content Long; hanya API key, judul, naskah, TTS)
+// sidepanel.js - SOTA TTS Cepat v1.1 (Long-Script + Per-Batch Trim/Retry + Mid-Audio Glitch Cutter)
 // Model AI TIDAK diubah: teks = gemini-3.5-flash-lite, suara = gemini-3.8-flash-tts.
 const state = {
   researchSourceMode: 'gemini_only', // 'gemini_only' | 'wiki_news' | 'wiki_only' | 'news_only'
   activeApiKeyIndex: 0,
   barisNaskahAsli: [],
-  kalibrasi: {}
+  kalibrasi: {},
+  batches: [],         // [{ index, startSentenceIdx, endSentenceIdx, sentences, text, rawSamples, trimmedSamples, trimStartMs, trimEndMs, previewUrl }]
+  middleCuts: [],      // [{ startSec, endSec }] berurutan terhadap audio master sebelum middleCut (di-apply berurutan seperti undo stack)
+  sampleRate: 24000,
+  voiceTerakhir: 'Fola',
+  rawSamples: null,
+  baseSilenceTrimmedSamples: null,
+  rawAudioOriginalDuration: 0,
+  trimmedAudioBlob: null,
+  trimmedAudioDuration: 0
 };
 
 const EBOOK_IDEAS = {
@@ -172,7 +181,7 @@ function updateApiBadge() {
 }
 
 chrome.storage?.local.get(
-  ['geminiApiKey', 'savedJudul', 'savedNaskah', 'savedVoice', 'savedResearchMode'],
+  ['geminiApiKey', 'savedJudul', 'savedNaskah', 'savedVoice', 'savedResearchMode', 'savedChunkSize', 'savedBatchGap'],
   (res) => {
     if (res.geminiApiKey) document.getElementById('inputApiKey').value = res.geminiApiKey;
     if (res.savedJudul) document.getElementById('inputJudul').value = res.savedJudul;
@@ -183,8 +192,15 @@ chrome.storage?.local.get(
     if (res.savedResearchMode) {
       state.researchSourceMode = res.savedResearchMode;
     }
+    if (res.savedChunkSize && document.getElementById('inputChunkSize')) {
+      document.getElementById('inputChunkSize').value = res.savedChunkSize;
+    }
+    if (res.savedBatchGap && document.getElementById('inputBatchGap')) {
+      document.getElementById('inputBatchGap').value = res.savedBatchGap;
+    }
     sinkronkanTombolModeRisetUI();
     updateApiBadge();
+    hitungEstimasi();
   }
 );
 
@@ -202,8 +218,17 @@ document.getElementById('selectVoiceName')?.addEventListener('change', (e) => {
   chrome.storage?.local.set({ savedVoice: e.target.value });
 });
 
-// ==================== PERBAIKAN V7.0: TOMBOL PEMBEDA SUMBER RISET (TIDAK TERKUNCI LAGI!) ====================
+document.getElementById('inputChunkSize')?.addEventListener('change', (e) => {
+  chrome.storage?.local.set({ savedChunkSize: e.target.value });
+  hitungEstimasi();
+});
 
+document.getElementById('inputBatchGap')?.addEventListener('change', (e) => {
+  chrome.storage?.local.set({ savedBatchGap: e.target.value });
+  if (state.batches.length > 0) rebuildMasterFromBatches(true);
+});
+
+// ==================== TOMBOL PEMBEDA SUMBER RISET ====================
 function sinkronkanTombolModeRisetUI() {
   const btns = document.querySelectorAll('.sota-source-mode-btn');
   btns.forEach((b) => {
@@ -225,11 +250,6 @@ function sinkronkanTombolModeRisetUI() {
   const previewBox = document.getElementById('boxExternalContextPreview');
   if (previewBox && state.researchSourceMode === 'gemini_only') {
     previewBox.style.display = 'none';
-  }
-
-  const selectEl = document.getElementById('selectSumberRiset');
-  if (selectEl && selectEl.value !== state.researchSourceMode) {
-    selectEl.value = state.researchSourceMode;
   }
 }
 
@@ -255,118 +275,23 @@ function ikatEventKlikTombolSumberRiset() {
     });
   });
 }
+ikatEventKlikTombolSumberRiset();
+sinkronkanTombolModeRisetUI();
 
-function pastikanBarSumberRisetTersediaDiUI() {
-  let wrapper = document.getElementById('sotaResearchSourceBar');
-
-  // Jika belum ada di HTML, buat secara dinamis
-  if (!wrapper) {
-    const btnTulis = document.getElementById('btnTulisNaskah');
-    if (!btnTulis || !btnTulis.parentElement) return;
-
-    wrapper = document.createElement('div');
-    wrapper.id = 'sotaResearchSourceBar';
-    wrapper.style.cssText =
-      'background:#08120e; border:1px solid #1b352a; border-radius:8px; padding:7px 8px; margin:2px 0; display:flex; flex-direction:column; gap:5px;';
-
-    wrapper.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <strong style="color:#6ee7b7; font-size:10.5px;">🌐 Pilih Sumber Riset Konten & Berita:</strong>
-        <span id="badgeSourceInfo" style="font-size:9.5px; color:#94a3b8;">Klik untuk ganti mode</span>
-      </div>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
-        <button type="button" class="btn-secondary sota-source-mode-btn" data-mode="gemini_only" style="padding:5px 6px; font-size:10.5px;">
-          🤖 Murni Gemini AI
-        </button>
-        <button type="button" class="btn-secondary sota-source-mode-btn" data-mode="wiki_news" style="padding:5px 6px; font-size:10.5px;">
-          🌐 Wiki + Google News
-        </button>
-        <button type="button" class="btn-secondary sota-source-mode-btn" data-mode="wiki_only" style="padding:5px 6px; font-size:10.5px;">
-          📚 Wikipedia Saja
-        </button>
-        <button type="button" class="btn-secondary sota-source-mode-btn" data-mode="news_only" style="padding:5px 6px; font-size:10.5px;">
-          📰 Google News RSS
-        </button>
-      </div>
-      <div id="boxExternalContextPreview" style="display:none; font-size:10px; color:#cbd5e1; background:#050b08; border:1px solid #1b352a; border-radius:5px; padding:5px 6px; max-height:85px; overflow-y:auto; white-space:pre-wrap;"></div>
-    `;
-
-    btnTulis.parentElement.insertBefore(wrapper, btnTulis);
-  }
-
-  // WAJIB: Selalu ikat event listener klik walaupun elemennya sudah ada di sidepanel.html!
-  ikatEventKlikTombolSumberRiset();
-  sinkronkanTombolModeRisetUI();
-}
-pastikanBarSumberRisetTersediaDiUI();
-
-document.getElementById('selectSumberRiset')?.addEventListener('change', (e) => {
-  state.researchSourceMode = e.target.value;
-  chrome.storage?.local.set({ savedResearchMode: state.researchSourceMode });
-  sinkronkanTombolModeRisetUI();
-});
-
-// ==================== MESIN PENYEDOT FAKTA WIKIPEDIA & GOOGLE NEWS RSS (100% GRATIS) ====================
-
+// ==================== PENYEDOT FAKTA WIKIPEDIA & GOOGLE NEWS RSS ====================
 function bersihkanQueryPencarian(judulMentah) {
   const stopWords = new Set([
-    'bagaimana',
-    'mengapa',
-    'kenapa',
-    'siapa',
-    'apakah',
-    'apa',
-    'yang',
-    'jika',
-    'jadinya',
-    'terjadi',
-    'seperti',
-    'rasanya',
-    'hidup',
-    'jadi',
-    'menjadi',
-    'fakta',
-    'unik',
-    'aneh',
-    'misteri',
-    'kisah',
-    'sejarah',
-    'kronologi',
-    'detik',
-    'detik-detik',
-    'asal-usul',
-    'asal',
-    'usul',
-    'di',
-    'ke',
-    'dari',
-    'balik',
-    'tentang',
-    'paling',
-    'terbesar',
-    'terdahsyat',
-    'dalam',
-    'dunia',
-    'manusia',
-    'pertama',
-    'kali',
-    'pernah',
-    'belum',
-    'terpecahkan',
-    'cara',
-    'kerja',
-    'rahasia',
-    'seberapa',
-    'kecil',
-    'besar'
+    'bagaimana','mengapa','kenapa','siapa','apakah','apa','yang','jika','jadinya','terjadi',
+    'seperti','rasanya','hidup','jadi','menjadi','fakta','unik','aneh','misteri','kisah',
+    'sejarah','kronologi','detik','detik-detik','asal-usul','asal','usul','di','ke','dari',
+    'balik','tentang','paling','terbesar','terdahsyat','dalam','dunia','manusia','pertama',
+    'kali','pernah','belum','terpecahkan','cara','kerja','rahasia','seberapa','kecil','besar'
   ]);
-
   const cleaned = (judulMentah || '')
     .replace(/[?!.:,;()[\]"']/g, ' ')
     .split(/\s+/)
     .map((w) => w.trim())
     .filter((w) => w.length > 2 && !stopWords.has(w.toLowerCase()));
-
   const hasil = cleaned.slice(0, 5).join(' ').trim();
   return hasil.length >= 3 ? hasil : (judulMentah || '').replace(/[?!.]/g, '').trim();
 }
@@ -374,37 +299,26 @@ function bersihkanQueryPencarian(judulMentah) {
 async function ambilFaktaWikipedia(topikJudul, bahasa = 'Indonesia') {
   const queryBersih = bersihkanQueryPencarian(topikJudul);
   const langOrder = bahasa === 'English' ? ['en', 'id'] : ['id', 'en'];
-
   for (const lang of langOrder) {
     try {
-      const searchUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
-        queryBersih
-      )}&utf8=1&format=json&origin=*&srlimit=2`;
-
+      const searchUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(queryBersih)}&utf8=1&format=json&origin=*&srlimit=2`;
       const sRes = await fetch(searchUrl);
       if (!sRes.ok) continue;
       const sData = await sRes.json();
       const hits = sData?.query?.search || [];
       if (hits.length === 0) continue;
-
       const snippets = [];
       for (const hit of hits.slice(0, 2)) {
-        const pageTitle = hit.title;
-        const sumUrl = `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
-          pageTitle
-        )}`;
+        const sumUrl = `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(hit.title)}`;
         const sumRes = await fetch(sumUrl);
         if (sumRes.ok) {
           const sumData = await sumRes.json();
           if (sumData?.extract && sumData.extract.length > 40) {
-            snippets.push(`[Wikipedia ${lang.toUpperCase()} - ${pageTitle}]: ${sumData.extract}`);
+            snippets.push(`[Wikipedia ${lang.toUpperCase()} - ${hit.title}]: ${sumData.extract}`);
           }
         }
       }
-
-      if (snippets.length > 0) {
-        return snippets.join('\n').slice(0, 1500);
-      }
+      if (snippets.length > 0) return snippets.join('\n').slice(0, 1500);
     } catch (e) {}
   }
   return '';
@@ -415,34 +329,22 @@ async function ambilBeritaGoogleNewsRss(topikJudul, bahasa = 'Indonesia') {
   const hl = bahasa === 'English' ? 'en-US' : 'id';
   const gl = bahasa === 'English' ? 'US' : 'ID';
   const ceid = bahasa === 'English' ? 'US:en' : 'ID:id';
-
-  const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(
-    queryBersih
-  )}&hl=${hl}&gl=${gl}&ceid=${ceid}`;
-
+  const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(queryBersih)}&hl=${hl}&gl=${gl}&ceid=${ceid}`;
   try {
     const res = await fetch(rssUrl);
     if (!res.ok) return '';
     const xmlText = await res.text();
-    const parser = new DOMParser();
-    const xmlDoc = parser.parseFromString(xmlText, 'text/xml');
+    const xmlDoc = new DOMParser().parseFromString(xmlText, 'text/xml');
     const items = Array.from(xmlDoc.querySelectorAll('item')).slice(0, 6);
-
     if (items.length === 0) return '';
-
     const newsLines = items
       .map((item, idx) => {
         const rawTitle = (item.querySelector('title')?.textContent || '').trim();
-        const pubDate = (item.querySelector('pubDate')?.textContent || '')
-          .replace(/\s+\d{2}:\d{2}:\d{2}.*$/, '')
-          .trim();
+        const pubDate = (item.querySelector('pubDate')?.textContent || '').replace(/\s+\d{2}:\d{2}:\d{2}.*$/, '').trim();
         return rawTitle ? `${idx + 1}. ${rawTitle} (${pubDate})` : '';
       })
       .filter(Boolean);
-
-    return newsLines.length > 0
-      ? `[Update Berita Google News RSS Terkait "${queryBersih}"]:\n${newsLines.join('\n')}`
-      : '';
+    return newsLines.length > 0 ? `[Update Berita Google News RSS Terkait "${queryBersih}"]:\n${newsLines.join('\n')}` : '';
   } catch (e) {
     return '';
   }
@@ -451,50 +353,23 @@ async function ambilBeritaGoogleNewsRss(topikJudul, bahasa = 'Indonesia') {
 async function kumpulkanKonteksRisetEksternal(topikJudul, bahasa = 'Indonesia') {
   const mode = state.researchSourceMode || 'gemini_only';
   const previewBox = document.getElementById('boxExternalContextPreview');
-
   if (mode === 'gemini_only') {
     if (previewBox) previewBox.style.display = 'none';
     return '';
   }
-
-  setLog(
-    `🌐 Mengambil data referensi (${
-      mode === 'wiki_only'
-        ? 'Wikipedia'
-        : mode === 'news_only'
-          ? 'Google News RSS'
-          : 'Wikipedia + Google News RSS'
-    })...`
-  );
-
-  const tasks = [];
-  if (mode === 'wiki_news' || mode === 'wiki_only') {
-    tasks.push(ambilFaktaWikipedia(topikJudul, bahasa));
-  } else {
-    tasks.push(Promise.resolve(''));
-  }
-
-  if (mode === 'wiki_news' || mode === 'news_only') {
-    tasks.push(ambilBeritaGoogleNewsRss(topikJudul, bahasa));
-  } else {
-    tasks.push(Promise.resolve(''));
-  }
-
+  setLog(`🌐 Mengambil data referensi (${mode === 'wiki_only' ? 'Wikipedia' : mode === 'news_only' ? 'Google News RSS' : 'Wikipedia + Google News RSS'})...`);
+  const tasks = [
+    (mode === 'wiki_news' || mode === 'wiki_only') ? ambilFaktaWikipedia(topikJudul, bahasa) : Promise.resolve(''),
+    (mode === 'wiki_news' || mode === 'news_only') ? ambilBeritaGoogleNewsRss(topikJudul, bahasa) : Promise.resolve('')
+  ];
   const [wikiText, newsText] = await Promise.all(tasks);
   const combined = [wikiText, newsText].filter(Boolean).join('\n\n').trim();
-
   if (previewBox) {
-    if (combined) {
-      previewBox.style.display = 'block';
-      previewBox.textContent = `✓ Referensi Tersedot:\n${combined}`;
-    } else {
-      previewBox.style.display = 'block';
-      previewBox.textContent = `ℹ️ Tidak ditemukan artikel spesifik di Wiki/News untuk "${bersihkanQueryPencarian(
-        topikJudul
-      )}", menggunakan pengetahuan internal Gemini.`;
-    }
+    previewBox.style.display = 'block';
+    previewBox.textContent = combined
+      ? `✓ Referensi Tersedot:\n${combined}`
+      : `ℹ️ Tidak ditemukan artikel spesifik di Wiki/News untuk "${bersihkanQueryPencarian(topikJudul)}", menggunakan pengetahuan internal Gemini.`;
   }
-
   return combined;
 }
 
@@ -503,7 +378,6 @@ function renderIdeaChips() {
   const container = document.getElementById('ideaChipsContainer');
   if (!container) return;
   container.innerHTML = '';
-
   let list = [];
   if (tema === 'all') {
     Object.values(EBOOK_IDEAS).forEach((arr) => list.push(...arr));
@@ -511,7 +385,6 @@ function renderIdeaChips() {
   } else {
     list = EBOOK_IDEAS[tema] || [];
   }
-
   list.forEach((judul) => {
     const chip = document.createElement('button');
     chip.className = 'idea-chip';
@@ -530,20 +403,24 @@ renderIdeaChips();
 document.getElementById('btnIdeAcak')?.addEventListener('click', () => {
   const tema = document.getElementById('selectTemaIde')?.value || 'all';
   let pool = [];
-  if (tema === 'all') {
-    Object.values(EBOOK_IDEAS).forEach((arr) => pool.push(...arr));
-  } else {
-    pool = EBOOK_IDEAS[tema] || [];
-  }
+  if (tema === 'all') Object.values(EBOOK_IDEAS).forEach((arr) => pool.push(...arr));
+  else pool = EBOOK_IDEAS[tema] || [];
   const randomTitle = pool[Math.floor(Math.random() * pool.length)];
   document.getElementById('inputJudul').value = randomTitle;
   document.getElementById('inputTokoh').value = '';
   setLog(`🎲 Ide acak: "${randomTitle}"`);
 });
 
+function hitungJumlahKalimatTarget(menit) {
+  if (menit <= 1) return 10;
+  if (menit === 2) return 20;
+  if (menit === 3) return 30;
+  return menit * 11; // ~110 kata/menit padat
+}
+
 document.getElementById('selectDurasi')?.addEventListener('change', (e) => {
   const m = parseInt(e.target.value, 10) || 1;
-  const jml = m === 1 ? 10 : m === 2 ? 18 : 26;
+  const jml = hitungJumlahKalimatTarget(m);
   const el = document.getElementById('estimasiNaskahInfo');
   if (el) el.textContent = `± ${jml * 10} kata • ${jml} kalimat`;
 });
@@ -551,19 +428,14 @@ document.getElementById('selectDurasi')?.addEventListener('change', (e) => {
 // ==================== PEMANGGIL GEMINI API (MURNI gemini-3.5-flash-lite + ROTASI MULTI-KEY) ====================
 async function panggilGeminiApi(systemPrompt, userPrompt) {
   const keys = ambilDaftarApiKeyValid();
-  if (keys.length === 0) {
-    throw new Error('Gemini API Key belum diisi di atas!');
-  }
-
+  if (keys.length === 0) throw new Error('Gemini API Key belum diisi di atas!');
   const model = 'gemini-3.5-flash-lite';
   let lastErr = '';
-
   const totalAttempts = Math.max(4, keys.length * 2);
 
   for (let attempt = 0; attempt < totalAttempts; attempt++) {
     const currentKey = keys[state.activeApiKeyIndex % keys.length];
     updateApiBadge();
-
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${currentKey}`;
       const res = await fetch(url, {
@@ -573,31 +445,21 @@ async function panggilGeminiApi(systemPrompt, userPrompt) {
           contents: [{ parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }]
         })
       });
-
       const data = await res.json();
-
       if (res.ok) {
         const parts = data?.candidates?.[0]?.content?.parts || [];
-        const txt = parts
-          .map((p) => p.text || '')
-          .join('')
-          .trim();
+        const txt = parts.map((p) => p.text || '').join('').trim();
         if (txt && txt.length > 5) return txt;
       } else {
         lastErr = data?.error?.message || `HTTP ${res.status}`;
-        const isQuotaError =
-          res.status === 429 || /quota|rate|limit|exhausted/i.test(lastErr);
-
+        const isQuotaError = res.status === 429 || /quota|rate|limit|exhausted/i.test(lastErr);
         if (isQuotaError && keys.length > 1) {
           state.activeApiKeyIndex = (state.activeApiKeyIndex + 1) % keys.length;
           updateApiBadge();
-          setLog(
-            `🔄 API Key sebelumnya kena limit, otomatis beralih ke API Key #${state.activeApiKeyIndex + 1}...`
-          );
+          setLog(`🔄 API Key sebelumnya kena limit, otomatis beralih ke API Key #${state.activeApiKeyIndex + 1}...`);
           await new Promise((r) => setTimeout(r, 400));
           continue;
         }
-
         if (res.status === 503 || res.status === 429 || res.status >= 500) {
           const delay = Math.min(6000, Math.pow(2, attempt) * 1500);
           setLog(`⚠️ Server/Kuota sibuk, mencoba ulang... (${delay / 1000}s)`);
@@ -611,10 +473,7 @@ async function panggilGeminiApi(systemPrompt, userPrompt) {
       await new Promise((r) => setTimeout(r, 1200));
     }
   }
-
-  throw new Error(
-    `Gagal (${lastErr}). Jika kuota API Key habis, ganti API Key baru atau pisahkan beberapa API Key dengan koma (,).`
-  );
+  throw new Error(`Gagal (${lastErr}). Jika kuota API Key habis, ganti API Key baru atau pisahkan beberapa API Key dengan koma (,).`);
 }
 
 document.getElementById('btnKembangkanJudul').addEventListener('click', async () => {
@@ -623,7 +482,6 @@ document.getElementById('btnKembangkanJudul').addEventListener('click', async ()
   const bahasa = document.getElementById('selectBahasa')?.value || 'Indonesia';
   const btn = document.getElementById('btnKembangkanJudul');
   const box = document.getElementById('rekomendasiJudulContainer');
-
   btn.disabled = true;
   btn.textContent = '⏳ Mengembangkan...';
   try {
@@ -631,18 +489,11 @@ document.getElementById('btnKembangkanJudul').addEventListener('click', async ()
     const blokKonteks = konteksEksternal
       ? `\n\nREFERENSI FAKTA & BERITA TERBARU (HANYA GUNAKAN JIKA NYAMBUNG DENGAN TOPIK "${mentah}"):\n${konteksEksternal}\n`
       : '';
-
     const sys = 'Kamu adalah pakar judul YouTube dokumenter Indonesia.';
     const usr = `Berikan 4 variasi judul video YouTube bahasa Indonesia yang sangat menarik tentang: "${mentah}".${blokKonteks}
 ATURAN KERAS: Tulis 4 baris, setiap baris HANYA berisi judulnya langsung tanpa nomor urut atau kata "Judul 1", pisahkan dengan pipa (|) dan alasan singkat.`;
-
     const raw = await panggilGeminiApi(sys, usr);
-    const lines = raw
-      .split(/\n+/)
-      .map((l) => l.replace(/^[\d\-*•.)]+\s*/, '').trim())
-      .filter((l) => l.includes('|'))
-      .slice(0, 4);
-
+    const lines = raw.split(/\n+/).map((l) => l.replace(/^[\d\-*•.)]+\s*/, '').trim()).filter((l) => l.includes('|')).slice(0, 4);
     box.innerHTML = '';
     box.style.display = 'flex';
     lines.forEach((line) => {
@@ -650,7 +501,6 @@ ATURAN KERAS: Tulis 4 baris, setiap baris HANYA berisi judulnya langsung tanpa n
       const parts = cleaned.split('|').map((s) => s.trim().replace(/^["']|["']$/g, ''));
       const judulAsli = parts[0].length < 8 && parts[1] ? parts[1] : parts[0];
       const desc = parts[1] || 'Sudut pandang dokumenter mendalam';
-
       const item = document.createElement('div');
       item.className = 'rekom-item';
       item.innerHTML = `<div><strong>${judulAsli}</strong><small>${desc}</small></div><button class="btn-chip">Pakai</button>`;
@@ -671,37 +521,30 @@ ATURAN KERAS: Tulis 4 baris, setiap baris HANYA berisi judulnya langsung tanpa n
 document.getElementById('btnTulisNaskah').addEventListener('click', async () => {
   const judul = document.getElementById('inputJudul').value.trim();
   if (!judul) return setLog('⚠️ Ketik atau pilih judul video terlebih dahulu!');
-
   const format = document.getElementById('selectFormatKonten').value;
   const gaya = document.getElementById('selectGayaNarasi').value;
   const bahasa = document.getElementById('selectBahasa')?.value || 'Indonesia';
   const menit = parseInt(document.getElementById('selectDurasi').value, 10) || 1;
-  const jmlKalimat = menit === 1 ? 10 : menit === 2 ? 18 : 26;
+  const jmlKalimat = hitungJumlahKalimatTarget(menit);
 
   const btn = document.getElementById('btnTulisNaskah');
   btn.disabled = true;
   btn.textContent = '⏳ Menulis naskah...';
-
   try {
     const konteksEksternal = await kumpulkanKonteksRisetEksternal(judul, bahasa);
     const blokReferensi = konteksEksternal
       ? `\nCATATAN REFERENSI EKSTERNAL (HANYA gunakan fakta di bawah ini JIKA BENAR-BENAR RELEVAN dengan judul "${judul}", abaikan jika tidak nyambung):\n${konteksEksternal}\n`
       : '';
-
-    setLog(
-      konteksEksternal
-        ? `✍️ Menyusun naskah "${judul}" dengan referensi fakta (${state.researchSourceMode})...`
-        : `✍️ Menyusun naskah "${judul}" murni via Gemini 3.5 Flash Lite...`
-    );
-
+    setLog(konteksEksternal
+      ? `✍️ Menyusun naskah "${judul}" (${jmlKalimat} kalimat) dengan referensi fakta...`
+      : `✍️ Menyusun naskah "${judul}" (${jmlKalimat} kalimat) via Gemini 3.5 Flash Lite...`);
     const sys = `Kamu adalah penulis naskah dokumenter ${bahasa} profesional sekelas Kok Bisa.`;
     const usr = `Tulis naskah voice over Bahasa ${bahasa} untuk video berjudul: "${judul}" (Format: ${format}, Gaya: ${gaya}).${blokReferensi}
 ATURAN MUTLAK:
-1. Tulis tepat ${jmlKalimat} baris kalimat utuh yang mengalir kronologis dan akurat sesuai topik "${judul}".
+1. Tulis sekitar ${jmlKalimat} baris kalimat utuh yang mengalir kronologis, mendalam, dan akurat sesuai topik "${judul}".
 2. Pisahkan setiap kalimat dengan 1 baris baru (Enter).
-3. Setiap baris WAJIB 1 kalimat padat (8 sampai 10 kata) agar ritme antar-scene cepat (± 3,5 detik) dan diakhiri tanda titik (.).
-4. Tanpa nomor urut, tanpa tanda bintang (*), dan tanpa tag ekspresi.`;
-
+3. Setiap baris WAJIB 1 kalimat padat (9 sampai 14 kata) dan diakhiri tanda titik (.).
+4. Tanpa nomor urut, tanpa judul bab, tanpa tanda bintang (*), dan tanpa tag ekspresi.`;
     const hasil = await panggilGeminiApi(sys, usr);
     const bersih = hasil
       .replace(/<[^>]+>/g, '')
@@ -710,18 +553,12 @@ ATURAN MUTLAK:
       .split(/\n+/)
       .map((s) => s.trim())
       .filter((s) => s.split(/\s+/).length >= 4)
-      .slice(0, jmlKalimat)
       .map((s) => (/[.!?]$/.test(s) ? s : s + '.'))
       .join('\n');
-
     document.getElementById('inputNaskah').value = bersih;
     hitungEstimasi();
     chrome.storage?.local.set({ savedJudul: judul, savedNaskah: bersih });
-    setLog(
-      konteksEksternal
-        ? '✓ Naskah selesai (Referensi Eksternal + Gemini 3.5 Flash Lite)! Klik "⚡ Buat Suara VO Instan".'
-        : '✓ Naskah selesai (Murni Gemini 3.5 Flash Lite)! Klik "⚡ Buat Suara VO Instan".'
-    );
+    setLog('✓ Naskah selesai! Klik "⚡ Buat Suara VO Instan".');
   } catch (err) {
     setLog('⚠️ ' + err.message);
   } finally {
@@ -730,7 +567,7 @@ ATURAN MUTLAK:
   }
 });
 
-// ==================== AUDIO ENGINE V7.0: 0% POTONG SUKU KATA + PEMOTONG MANUAL MILIDETIK (MS) ====================
+// ==================== AUDIO ENGINE V8.0: ANTI-GLITCH STATIC EKOR + PER-BATCH + MIDDLE CUTTER ====================
 
 function bersihkanSpikeGlitchAudio(inputSamples, sampleRate = 24000, isBatchChunk = false) {
   const n = inputSamples.length;
@@ -738,25 +575,28 @@ function bersihkanSpikeGlitchAudio(inputSamples, sampleRate = 24000, isBatchChun
 
   const out = new Float32Array(inputSamples);
 
-  const tailSampleStart = Math.max(2, n - Math.floor(sampleRate * 0.40));
+  // 1. Hapus jarum 1-sampel ekstrem di 1,5 detik terakhir
+  const tailSampleStart = Math.max(2, n - Math.floor(sampleRate * 1.5));
   for (let i = tailSampleStart; i < n - 2; i++) {
     const prev = out[i - 1];
     const curr = out[i];
     const next = out[i + 1];
     if (
-      Math.abs(curr - prev) > 0.82 &&
-      Math.abs(curr - next) > 0.82 &&
-      Math.abs(next - prev) < 0.14
+      Math.abs(curr - prev) > 0.78 &&
+      Math.abs(curr - next) > 0.78 &&
+      Math.abs(next - prev) < 0.16
     ) {
       out[i] = (prev + next) * 0.5;
     }
   }
 
-  const frameLen = Math.max(48, Math.floor(sampleRate * 0.01)); // 10ms
+  // 2. Analisis per frame 10ms (RMS, Peak, MaxSlew, Zero-Crossing Rate)
+  const frameLen = Math.max(48, Math.floor(sampleRate * 0.01));
   const numFrames = Math.ceil(n / frameLen);
   const frameRms = new Float32Array(numFrames);
   const framePeak = new Float32Array(numFrames);
   const frameSlew = new Float32Array(numFrames);
+  const frameZcr = new Float32Array(numFrames);
 
   for (let f = 0; f < numFrames; f++) {
     const s = f * frameLen;
@@ -764,20 +604,24 @@ function bersihkanSpikeGlitchAudio(inputSamples, sampleRate = 24000, isBatchChun
     let sumSq = 0;
     let pk = 0;
     let maxSl = 0;
+    let zc = 0;
     for (let i = s; i < e; i++) {
       const v = out[i];
       const av = Math.abs(v);
       sumSq += v * v;
       if (av > pk) pk = av;
       if (i > s) {
-        const sl = Math.abs(v - out[i - 1]);
+        const prev = out[i - 1];
+        const sl = Math.abs(v - prev);
         if (sl > maxSl) maxSl = sl;
+        if ((prev < 0 && v >= 0) || (prev >= 0 && v < 0)) zc++;
       }
     }
     const len = Math.max(1, e - s);
     frameRms[f] = Math.sqrt(sumSq / len);
     framePeak[f] = pk;
     frameSlew[f] = maxSl;
+    frameZcr[f] = zc / len;
   }
 
   const noiseFloorRms = 0.008;
@@ -791,24 +635,37 @@ function bersihkanSpikeGlitchAudio(inputSamples, sampleRate = 24000, isBatchChun
           startF: f,
           endF: f,
           maxPeak: framePeak[f],
-          maxSlew: frameSlew[f]
+          maxSlew: frameSlew[f],
+          sumZcr: frameZcr[f],
+          count: 1,
+          harshFrames: (frameSlew[f] >= 0.45 && framePeak[f] >= 0.65) ? 1 : 0
         };
       } else {
         curIsland.endF = f;
         if (framePeak[f] > curIsland.maxPeak) curIsland.maxPeak = framePeak[f];
         if (frameSlew[f] > curIsland.maxSlew) curIsland.maxSlew = frameSlew[f];
+        curIsland.sumZcr += frameZcr[f];
+        curIsland.count++;
+        if (frameSlew[f] >= 0.45 && framePeak[f] >= 0.65) curIsland.harshFrames++;
       }
     } else if (curIsland) {
+      curIsland.avgZcr = curIsland.sumZcr / curIsland.count;
       islands.push(curIsland);
       curIsland = null;
     }
   }
-  if (curIsland) islands.push(curIsland);
+  if (curIsland) {
+    curIsland.avgZcr = curIsland.sumZcr / curIsland.count;
+    islands.push(curIsland);
+  }
 
   if (islands.length < 2) return out;
 
+  // Pindai 1,5 detik terakhir (150 frame) untuk membasmi:
+  // (a) jarum listrik singkat, ATAU
+  // (b) semburan static/crackle ekor khas Gemini TTS (0.1s - 0.8s, slew ekstrem + peak keras)
   const lastActiveFrame = islands[islands.length - 1].endF;
-  const tailWindowStart = Math.max(0, lastActiveFrame - 45);
+  const tailWindowStart = Math.max(0, lastActiveFrame - 150);
 
   for (let splitIdx = 1; splitIdx < islands.length; splitIdx++) {
     const firstTailIsl = islands[splitIdx];
@@ -816,25 +673,34 @@ function bersihkanSpikeGlitchAudio(inputSamples, sampleRate = 24000, isBatchChun
 
     const prevSpeechIsl = islands[splitIdx - 1];
     const gapBeforeCluster = firstTailIsl.startF - prevSpeechIsl.endF - 1;
-
     const tailCluster = islands.slice(splitIdx);
     const maxSingleIslFrames = Math.max(...tailCluster.map((isl) => isl.endF - isl.startF + 1));
-    const totalClusterActiveFrames = tailCluster.reduce(
-      (acc, isl) => acc + (isl.endF - isl.startF + 1),
-      0
-    );
+    const totalClusterActiveFrames = tailCluster.reduce((acc, isl) => acc + (isl.endF - isl.startF + 1), 0);
 
     const isPureElectricalNeedle =
-      gapBeforeCluster >= 18 &&
-      maxSingleIslFrames <= 6 &&
-      totalClusterActiveFrames <= 10 &&
-      tailCluster.every((isl) => isl.maxPeak >= 0.78 && isl.maxSlew >= 0.52);
+      gapBeforeCluster >= 12 &&
+      maxSingleIslFrames <= 8 &&
+      totalClusterActiveFrames <= 14 &&
+      tailCluster.every((isl) => isl.maxPeak >= 0.72 && isl.maxSlew >= 0.48);
 
-    if (isPureElectricalNeedle) {
+    // Semburan static/crackle khas akhir batch (contoh: bzzzt-krk 0.2-0.8 dtk setelah kalimat selesai)
+    const isHarshStaticCrackle =
+      gapBeforeCluster >= 8 &&
+      totalClusterActiveFrames <= 85 &&
+      tailCluster.every(
+        (isl) =>
+          (isl.maxSlew >= 0.55 && isl.maxPeak >= 0.72) ||
+          (isl.avgZcr >= 0.34 && isl.maxSlew >= 0.42 && isl.harshFrames >= 2)
+      );
+
+    if (isPureElectricalNeedle || isHarshStaticCrackle) {
       const muteStartSample = Math.max(0, (firstTailIsl.startF - 1) * frameLen);
-      for (let i = muteStartSample; i < n; i++) {
-        out[i] = 0;
+      const fadeSamples = Math.min(Math.floor(sampleRate * 0.008), muteStartSample);
+      for (let k = 0; k < fadeSamples; k++) {
+        const idx = muteStartSample - fadeSamples + k;
+        out[idx] *= 1 - k / fadeSamples;
       }
+      for (let i = muteStartSample; i < n; i++) out[i] = 0;
       break;
     }
   }
@@ -845,9 +711,7 @@ function bersihkanSpikeGlitchAudio(inputSamples, sampleRate = 24000, isBatchChun
 function base64PcmToCleanFloat32(base64Pcm, sampleRate = 24000) {
   const binaryStr = atob(base64Pcm);
   let startByte = 0;
-  if (binaryStr.length > 44 && binaryStr.slice(0, 4) === 'RIFF') {
-    startByte = 44;
-  }
+  if (binaryStr.length > 44 && binaryStr.slice(0, 4) === 'RIFF') startByte = 44;
 
   const usableByteLen = (binaryStr.length - startByte) & ~1;
   const sampleCount = Math.max(1, Math.floor(usableByteLen / 2));
@@ -888,7 +752,6 @@ function cariZeroCrossingTerdekat(samples, targetIdx, radius = 48) {
   const end = Math.min(samples.length - 2, targetIdx + radius);
   let bestIdx = targetIdx;
   let minAbs = Math.abs(samples[targetIdx] || 0);
-
   for (let i = start; i <= end; i++) {
     const a = samples[i - 1];
     const b = samples[i];
@@ -905,16 +768,15 @@ function cariZeroCrossingTerdekat(samples, targetIdx, radius = 48) {
 
 function potongJedaFloat32(inputSamples, sampleRate, thresholdDb = -38, minSilenceSec = 0.30) {
   const safeThresholdDb = isNaN(thresholdDb) ? -38 : Math.max(-65, Math.min(-15, thresholdDb));
-  const safeMinSilenceSec =
-    isNaN(minSilenceSec) || minSilenceSec <= 0.05 ? 0.25 : Math.min(3.0, minSilenceSec);
+  const safeMinSilenceSec = isNaN(minSilenceSec) || minSilenceSec <= 0.05 ? 0.25 : Math.min(3.0, minSilenceSec);
 
   const attackAmp = Math.pow(10, safeThresholdDb / 20);
   const tailHoldAmp = Math.pow(10, (safeThresholdDb - 7) / 20);
 
-  const windowSize = Math.floor(sampleRate * 0.02); // 20ms per frame
+  const windowSize = Math.floor(sampleRate * 0.02);
   const maxSilentFrames = Math.max(3, Math.floor(safeMinSilenceSec / 0.02));
-  const preRollFrames = 4; // 80ms sebelum vokal masuk
-  const hangoverFrames = 11; // 220ms setelah vokal turun
+  const preRollFrames = 4;
+  const hangoverFrames = 11;
 
   const totalFrames = Math.ceil(inputSamples.length / windowSize);
   const isFrameSpeech = new Uint8Array(totalFrames);
@@ -932,7 +794,6 @@ function potongJedaFloat32(inputSamples, sampleRate, thresholdDb = -38, minSilen
       if (av > peak) peak = av;
     }
     const rms = Math.sqrt(sum / Math.max(1, end - start));
-
     if (!inSpeechState) {
       if (rms >= attackAmp || peak >= attackAmp * 2.2) {
         inSpeechState = true;
@@ -964,7 +825,6 @@ function potongJedaFloat32(inputSamples, sampleRate, thresholdDb = -38, minSilen
     const start = f * windowSize;
     const end = Math.min(start + windowSize, inputSamples.length);
     const isSilent = protectedSpeech[f] === 0;
-
     if (isSilent) {
       silentCount++;
       if (silentCount <= maxSilentFrames) {
@@ -983,16 +843,12 @@ function potongJedaFloat32(inputSamples, sampleRate, thresholdDb = -38, minSilen
   if (currentSeg) segments.push(currentSeg);
 
   if (segments.length === 0) {
-    return { samples: inputSamples, duration: inputSamples.length / sampleRate, pauseValleys: [] };
+    return { samples: inputSamples, duration: inputSamples.length / sampleRate };
   }
 
   for (let s = 0; s < segments.length; s++) {
-    if (s > 0) {
-      segments[s].start = cariZeroCrossingTerdekat(inputSamples, segments[s].start, 48);
-    }
-    if (s < segments.length - 1) {
-      segments[s].end = cariZeroCrossingTerdekat(inputSamples, segments[s].end, 48);
-    }
+    if (s > 0) segments[s].start = cariZeroCrossingTerdekat(inputSamples, segments[s].start, 48);
+    if (s < segments.length - 1) segments[s].end = cariZeroCrossingTerdekat(inputSamples, segments[s].end, 48);
   }
 
   const interSegBreathSamples = Math.floor(sampleRate * 0.045);
@@ -1011,101 +867,51 @@ function potongJedaFloat32(inputSamples, sampleRate, thresholdDb = -38, minSilen
     const seg = segments[s];
     const rawSlice = inputSamples.subarray(seg.start, seg.end);
     if (rawSlice.length === 0) continue;
-
     tempOut.set(rawSlice, writePos);
-
     const fadeLen = Math.min(edgeFadeSamples, Math.floor(rawSlice.length / 4));
     for (let k = 0; k < fadeLen; k++) {
       const w = 0.5 * (1 - Math.cos((Math.PI * k) / fadeLen));
       if (s > 0) tempOut[writePos + k] *= w;
       if (s < segments.length - 1) tempOut[writePos + rawSlice.length - 1 - k] *= w;
     }
-
     writePos += rawSlice.length;
-    if (s < segments.length - 1) {
-      writePos += interSegBreathSamples;
-    }
+    if (s < segments.length - 1) writePos += interSegBreathSamples;
   }
 
   writePos += tailPaddingSamples;
   const outSamples = tempOut.subarray(0, writePos);
-
-  const pauseValleys = [];
-  let silentStartSample = -1;
-  let silentFramesRun = 0;
-
-  for (let i = 0; i < outSamples.length; i += windowSize) {
-    const end = Math.min(i + windowSize, outSamples.length);
-    let sum = 0;
-    for (let j = i; j < end; j++) sum += outSamples[j] * outSamples[j];
-    const rms = Math.sqrt(sum / Math.max(1, end - i));
-
-    if (rms < attackAmp) {
-      if (silentFramesRun === 0) silentStartSample = i;
-      silentFramesRun++;
-    } else {
-      if (silentFramesRun >= 3) {
-        const pauseStartSec = silentStartSample / sampleRate;
-        const pauseEndSec = i / sampleRate;
-        pauseValleys.push({
-          time: (pauseStartSec + pauseEndSec) / 2,
-          duration: pauseEndSec - pauseStartSec
-        });
-      }
-      silentFramesRun = 0;
-    }
-  }
-
-  return {
-    samples: outSamples,
-    duration: outSamples.length / sampleRate,
-    pauseValleys
-  };
+  return { samples: outSamples, duration: outSamples.length / sampleRate };
 }
 
-function potongSampelAudioManualMs(sourceSamples, sampleRate, trimStartMs = 0, trimEndMs = 0) {
+function potongSampelAudioManualMs(sourceSamples, sampleRate, trimStartMs = 0, trimEndMs = 0, addTailPad = true) {
   if (!sourceSamples || sourceSamples.length === 0) return new Float32Array(0);
   const startMs = Math.max(0, parseFloat(trimStartMs) || 0);
   const endMs = Math.max(0, parseFloat(trimEndMs) || 0);
-
-  if (startMs <= 0 && endMs <= 0) {
-    return new Float32Array(sourceSamples);
-  }
+  if (startMs <= 0 && endMs <= 0) return new Float32Array(sourceSamples);
 
   const n = sourceSamples.length;
   let lastActiveSample = n - 1;
   if (endMs > 0) {
     for (let i = n - 1; i >= 0; i--) {
-      if (Math.abs(sourceSamples[i]) > 0.004) {
-        lastActiveSample = i;
-        break;
-      }
+      if (Math.abs(sourceSamples[i]) > 0.004) { lastActiveSample = i; break; }
     }
   }
-
   let firstActiveSample = 0;
   if (startMs > 0) {
     for (let i = 0; i < n; i++) {
-      if (Math.abs(sourceSamples[i]) > 0.004) {
-        firstActiveSample = i;
-        break;
-      }
+      if (Math.abs(sourceSamples[i]) > 0.004) { firstActiveSample = i; break; }
     }
   }
 
-  const cutStartIdx =
-    startMs > 0
-      ? Math.min(n - 240, firstActiveSample + Math.floor((startMs / 1000) * sampleRate))
-      : 0;
-
+  const cutStartIdx = startMs > 0
+    ? Math.min(n - 240, firstActiveSample + Math.floor((startMs / 1000) * sampleRate))
+    : 0;
   const activeEndAnchor = endMs > 0 ? lastActiveSample + 1 : n;
-  const cutEndIdx =
-    endMs > 0
-      ? Math.max(cutStartIdx + 240, activeEndAnchor - Math.floor((endMs / 1000) * sampleRate))
-      : n;
+  const cutEndIdx = endMs > 0
+    ? Math.max(cutStartIdx + 240, activeEndAnchor - Math.floor((endMs / 1000) * sampleRate))
+    : n;
 
   const sliced = new Float32Array(sourceSamples.subarray(cutStartIdx, cutEndIdx));
-
   const fadeSamples = Math.min(Math.floor(sampleRate * 0.008), Math.floor(sliced.length / 6));
   for (let i = 0; i < fadeSamples; i++) {
     const w = 0.5 * (1 - Math.cos((Math.PI * i) / fadeSamples));
@@ -1113,10 +919,51 @@ function potongSampelAudioManualMs(sourceSamples, sampleRate, trimStartMs = 0, t
     if (endMs > 0) sliced[sliced.length - 1 - i] *= w;
   }
 
+  if (!addTailPad) return sliced;
   const padTail = Math.floor(sampleRate * 0.10);
   const finalOut = new Float32Array(sliced.length + padTail);
   finalOut.set(sliced, 0);
   return finalOut;
+}
+
+// PEMOTONG BAGIAN TENGAH (ZERO-CROSSING + CROSSFADE 8MS HALUS ANTI-KREK)
+function hapusRentangTengahFloat32(sourceSamples, sampleRate, startSec, endSec) {
+  const n = sourceSamples.length;
+  const rawA = Math.max(0, Math.min(n - 1, Math.floor(startSec * sampleRate)));
+  const rawB = Math.max(rawA, Math.min(n, Math.floor(endSec * sampleRate)));
+  if (rawB - rawA < 120) return sourceSamples;
+
+  const idxA = rawA > 64 ? cariZeroCrossingTerdekat(sourceSamples, rawA, 48) : rawA;
+  const idxB = rawB < n - 64 ? cariZeroCrossingTerdekat(sourceSamples, rawB, 48) : rawB;
+  if (idxB <= idxA) return sourceSamples;
+
+  const left = sourceSamples.subarray(0, idxA);
+  const right = sourceSamples.subarray(idxB);
+
+  const xf = Math.min(Math.floor(sampleRate * 0.008), Math.floor(left.length / 2), Math.floor(right.length / 2));
+  const out = new Float32Array(left.length + right.length - xf);
+
+  if (left.length > xf) out.set(left.subarray(0, left.length - xf), 0);
+  for (let i = 0; i < xf; i++) {
+    const t = i / Math.max(1, xf);
+    const fadeOut = Math.cos(t * Math.PI * 0.5);
+    const fadeIn = Math.sin(t * Math.PI * 0.5);
+    out[left.length - xf + i] = left[left.length - xf + i] * fadeOut + right[i] * fadeIn;
+  }
+  if (right.length > xf) out.set(right.subarray(xf), left.length);
+
+  return out;
+}
+
+function mergeArrays(arrList) {
+  const total = arrList.reduce((acc, a) => acc + a.length, 0);
+  const out = new Float32Array(total);
+  let off = 0;
+  for (const a of arrList) {
+    out.set(a, off);
+    off += a.length;
+  }
+  return out;
 }
 
 function float32ArrayToWavBlob(float32Data, sampleRate = 24000) {
@@ -1150,8 +997,7 @@ function float32ArrayToWavBlob(float32Data, sampleRate = 24000) {
   return new Blob([wavBuffer], { type: 'audio/wav' });
 }
 
-
-// ==================== PAKET STYLE SUARA (awalan "Say ...:" pola resmi Gemini TTS) ====================
+// ==================== STYLE, KAMUS & TERBILANG ====================
 const STYLE_PACKS = {
   standar: { label: 'Standar', voice: '', prompt: '' },
   dokumenter_berat: { label: 'Dokumenter berat', voice: 'Charon', prompt: 'Deep, calm, serious documentary narrator voice, slow measured pacing, slight gravitas on key facts, natural Indonesian.' },
@@ -1161,7 +1007,6 @@ const STYLE_PACKS = {
   tenang: { label: 'Tenang & lembut', voice: 'Sola', prompt: 'Soft, soothing, gentle voice with calm pacing, natural Indonesian.' }
 };
 
-// ==================== KAMUS PELAFALAN + ANGKA JADI KATA (hanya untuk TTS; naskah.txt tetap teks asli) ====================
 const SATUAN = ['nol', 'satu', 'dua', 'tiga', 'empat', 'lima', 'enam', 'tujuh', 'delapan', 'sembilan', 'sepuluh', 'sebelas'];
 function terbilang(n) {
   n = Math.floor(n);
@@ -1219,13 +1064,12 @@ function terapkanKamus(teks) {
 }
 
 function susunTeksTts(text) {
-  // Style TIDAK dikirim sebagai teks (model TTS membacakannya). Preset gaya hanya memilih voice.
   return terapkanKamus(text);
 }
 
-// ==================== PENGHITUNG DURASI (ESTIMASI, BELAJAR DARI HASIL SUARA ASLI) ====================
-const DEFAULT_SPW = 0.4; // detik per kata ucapan sebelum terkalibrasi (+/- 15%)
-const JEDA_KALIMAT = 0.28; // detik jeda antar kalimat
+// ==================== ESTIMASI DURASI & JUMLAH BATCH ====================
+const DEFAULT_SPW = 0.4;
+const JEDA_KALIMAT = 0.28;
 
 function ambilBarisUcapan(naskah) {
   return naskah
@@ -1236,6 +1080,16 @@ function ambilBarisUcapan(naskah) {
     .filter((s) => s.split(/\s+/).length >= 3);
 }
 
+function ambilChunkSize() {
+  const v = parseInt(document.getElementById('inputChunkSize')?.value || '10', 10);
+  return isNaN(v) ? 10 : Math.max(4, Math.min(15, v));
+}
+
+function ambilBatchGapSec() {
+  const v = parseFloat(String(document.getElementById('inputBatchGap')?.value || '0.35').replace(',', '.'));
+  return isNaN(v) ? 0.35 : Math.max(0.05, Math.min(2.0, v));
+}
+
 function kunciKalibrasi() {
   const voice = document.getElementById('inputCustomVoice')?.value.trim() || document.getElementById('selectVoiceName')?.value || 'Fola';
   return voice + '|' + (document.getElementById('selectStyleSuara')?.value || 'standar');
@@ -1243,6 +1097,13 @@ function kunciKalibrasi() {
 
 function hitungKataUcapan(baris) {
   return baris.reduce((a, l) => a + terapkanKamus(l).split(/\s+/).filter(Boolean).length, 0);
+}
+
+function formatWaktu(detik) {
+  if (isNaN(detik) || detik <= 0) return '0:00';
+  const m = Math.floor(detik / 60);
+  const s = Math.floor(detik % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 function hitungEstimasi() {
@@ -1258,16 +1119,12 @@ function hitungEstimasi() {
   const kal = state.kalibrasi[kunciKalibrasi()];
   const spw = kal || DEFAULT_SPW;
   const est = kata * spw + Math.max(0, baris.length - 1) * JEDA_KALIMAT;
-  const tol = kal ? 0.08 : 0.15;
-  let label = 'AMAN';
-  let warna = '#34d399';
-  if (est > 60) { label = 'DI LUAR TARGET (>60 dtk)'; warna = '#f87171'; }
-  else if (est > 40) { label = 'BERAT'; warna = '#fb923c'; }
-  else if (est > 25) { label = 'PADAT'; warna = '#fde68a'; }
-  el.textContent =
-    `📏 ${baris.length} kalimat • ${kata} kata ucapan • ≈ ${Math.round(est)} dtk (${Math.round(est * (1 - tol))}-${Math.round(est * (1 + tol))}) • Beban Claude: ${label} • ` +
-    (kal ? 'terkalibrasi dari suara sebelumnya' : 'belum terkalibrasi (±15%)');
-  el.style.color = warna;
+  const jmlBatch = Math.ceil(baris.length / ambilChunkSize());
+  const durasiLabel = est >= 60 ? `${formatWaktu(est)} (${Math.round(est)} dtk)` : `${Math.round(est)} dtk`;
+
+  el.textContent = `📏 ${baris.length} kalimat • ${kata} kata • ≈ ${durasiLabel} • ${jmlBatch} Batch TTS` +
+    (kal ? ' (terkalibrasi)' : ' (±15%)');
+  el.style.color = jmlBatch > 1 ? '#7dd3fc' : '#34d399';
 }
 
 function kalibrasiDariHasil(trimSec, baris) {
@@ -1281,7 +1138,6 @@ function kalibrasiDariHasil(trimSec, baris) {
   hitungEstimasi();
 }
 
-// ==================== SIMPAN PENGATURAN & PEMICU ====================
 function simpanPengaturan() {
   chrome.storage?.local.set({
     styleSuara: document.getElementById('selectStyleSuara')?.value || 'standar',
@@ -1331,7 +1187,59 @@ chrome.storage?.local.get(['styleSuara', 'kamusPelafalan', 'angkaTerbilang', 'ka
 });
 setTimeout(() => { tampilkanStyleTerpilih(); hitungEstimasi(); }, 600);
 
-// ==================== HASIL AUDIO: PLAYER + UNDUH WAV ====================
+// ==================== PANGGILAN TTS UNTUK 1 BATCH (BISA DIPAKAI SAAT GENERATE & SAAT ULANG BATCH) ====================
+async function generateSatuBatchTts(text, selectedVoice, keys, sampleRate = 24000) {
+  let lastError = '';
+  const totalAttempts = Math.max(4, keys.length * 2);
+
+  for (let attempt = 0; attempt < totalAttempts; attempt++) {
+    const currentKey = keys[state.activeApiKeyIndex % keys.length];
+    updateApiBadge();
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent?key=${currentKey}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: susunTeksTts(text) }] }],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: selectedVoice } } }
+          }
+        })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        const b64 = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+        if (b64) return base64PcmToCleanFloat32(b64, sampleRate);
+        lastError = 'Respons API tidak berisi data audio.';
+      } else {
+        lastError = data?.error?.message || `HTTP ${res.status}`;
+        const isQuotaErr = res.status === 429 || /quota|rate|limit|exhausted/i.test(lastError);
+        if (isQuotaErr && keys.length > 1) {
+          state.activeApiKeyIndex = (state.activeApiKeyIndex + 1) % keys.length;
+          updateApiBadge();
+          setLog(`🔄 Kuota TTS Key sebelumnya penuh, otomatis pindah ke Key #${state.activeApiKeyIndex + 1}...`);
+          await new Promise((r) => setTimeout(r, 400));
+          continue;
+        }
+        if (res.status === 503 || res.status === 429 || res.status >= 500) {
+          const jeda = (attempt + 1) * 2000;
+          setLog(`⚠️ Server TTS sibuk (${res.status}), coba ulang dalam ${jeda / 1000}s...`);
+          await new Promise((r) => setTimeout(r, jeda));
+          continue;
+        }
+        break;
+      }
+    } catch (e) {
+      lastError = e.message;
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+  throw new Error(`Gemini 3.8 Flash TTS gagal: ${lastError}`);
+}
+
+// ==================== HASIL AUDIO, MASTER STITCHER, PER-BATCH INSPECTOR & MIDDLE CUT ====================
 const urlAudioAktif = { raw: null, trimmed: null };
 
 function namaFileAman() {
@@ -1349,37 +1257,73 @@ function unduhUrl(url, nama) {
   a.remove();
 }
 
-function formatWaktu(detik) {
-  if (isNaN(detik) || detik <= 0) return '0:00';
-  const m = Math.floor(detik / 60);
-  const s = Math.floor(detik % 60);
-  return `${m}:${String(s).padStart(2, '0')}`;
+function ambilSampelBatchTerpotong(b) {
+  return potongSampelAudioManualMs(b.trimmedSamples, state.sampleRate, b.trimStartMs || 0, b.trimEndMs || 0, false);
 }
 
-function tampilkanHasilAudio(rawSamples, trimmedSamples, sampleRate, voice, rawSec) {
-  if (urlAudioAktif.raw) URL.revokeObjectURL(urlAudioAktif.raw);
-  urlAudioAktif.raw = URL.createObjectURL(float32ArrayToWavBlob(rawSamples, sampleRate));
-  state.rawSamples = rawSamples;
-  state.baseSilenceTrimmedSamples = trimmedSamples;
-  state.baseSilenceTrimmedSr = sampleRate;
-  state.rawAudioOriginalDuration = rawSec;
-  state.voiceTerakhir = voice;
+function rebuildMasterFromBatches(tampilkanLog = false) {
+  const sr = state.sampleRate || 24000;
+  const gapSec = ambilBatchGapSec();
+  const interBatchSilence = new Float32Array(Math.floor(sr * gapSec));
+
+  if (state.batches.length > 0) {
+    const rawParts = [];
+    const trimParts = [];
+    let runningSec = 0;
+
+    for (let i = 0; i < state.batches.length; i++) {
+      const b = state.batches[i];
+      const cutB = ambilSampelBatchTerpotong(b);
+      b.masterStartSec = runningSec;
+      b.masterEndSec = runningSec + cutB.length / sr;
+
+      rawParts.push(b.rawSamples);
+      trimParts.push(cutB);
+      runningSec = b.masterEndSec;
+
+      if (i < state.batches.length - 1) {
+        rawParts.push(interBatchSilence);
+        trimParts.push(interBatchSilence);
+        runningSec += gapSec;
+      }
+    }
+
+    state.rawSamples = mergeArrays(rawParts);
+    state.baseSilenceTrimmedSamples = mergeArrays(trimParts);
+    state.rawAudioOriginalDuration = state.rawSamples.length / sr;
+
+    if (urlAudioAktif.raw) URL.revokeObjectURL(urlAudioAktif.raw);
+    urlAudioAktif.raw = URL.createObjectURL(float32ArrayToWavBlob(state.rawSamples, sr));
+  }
+
   const asli = document.getElementById('statAsli');
-  if (asli) asli.textContent = formatWaktu(rawSec);
+  if (asli) asli.textContent = formatWaktu(state.rawAudioOriginalDuration);
   const box = document.getElementById('boxHasilAudio');
   if (box) box.style.display = 'flex';
-  terapkanPotongManualMilidetikUI(false);
+
+  const btnAllBatch = document.getElementById('btnUnduhSemuaBatch');
+  if (btnAllBatch) btnAllBatch.style.display = state.batches.length > 1 ? 'block' : 'none';
+
+  renderBatchInspector();
+  terapkanSemuaPotonganMasterUI(tampilkanLog);
 }
 
-function terapkanPotongManualMilidetikUI(tampilkanLog = true) {
+function terapkanSemuaPotonganMasterUI(tampilkanLog = true) {
   if (!state.baseSilenceTrimmedSamples || state.baseSilenceTrimmedSamples.length === 0) {
-    if (tampilkanLog) setLog('⚠️ Belum ada audio VO! Buat suara VO terlebih dahulu.');
+    if (tampilkanLog) setLog('⚠️ Belum ada audio VO! Buat suara VO atau muat file WAV dulu.');
     return false;
   }
+  const sr = state.sampleRate || 24000;
   const trimStartMs = Math.max(0, parseFloat(document.getElementById('inputTrimStartMs')?.value || '0') || 0);
   const trimEndMs = Math.max(0, parseFloat(document.getElementById('inputTrimEndMs')?.value || '0') || 0);
-  const sr = state.baseSilenceTrimmedSr || 24000;
-  const hasil = potongSampelAudioManualMs(state.baseSilenceTrimmedSamples, sr, trimStartMs, trimEndMs);
+
+  // 1. Terapkan potong awal & ekor global
+  let hasil = potongSampelAudioManualMs(state.baseSilenceTrimmedSamples, sr, trimStartMs, trimEndMs, true);
+
+  // 2. Terapkan semua potongan bagian tengah (berurutan sesuai urutan aksi user)
+  for (const cut of state.middleCuts) {
+    hasil = hapusRentangTengahFloat32(hasil, sr, cut.startSec, cut.endSec);
+  }
 
   state.trimmedAudioBlob = float32ArrayToWavBlob(hasil, sr);
   state.trimmedAudioDuration = hasil.length / sr;
@@ -1395,40 +1339,274 @@ function terapkanPotongManualMilidetikUI(tampilkanLog = true) {
   urlAudioAktif.trimmed = URL.createObjectURL(state.trimmedAudioBlob);
   const player = document.getElementById('audioPreview');
   if (player) player.src = urlAudioAktif.trimmed;
+
   const info = document.getElementById('infoHasilAudio');
   if (info) {
-    info.textContent = `Suara: ${state.voiceTerakhir || '-'} • ${state.trimmedAudioDuration.toFixed(2)} dtk • potong awal ${trimStartMs} ms, ekor ${trimEndMs} ms • 24 kHz mono`;
+    const midNote = state.middleCuts.length > 0 ? ` • ${state.middleCuts.length} potong tengah` : '';
+    const batchNote = state.batches.length > 1 ? ` • ${state.batches.length} batch` : '';
+    info.textContent = `${state.voiceTerakhir || 'Audio'} • ${state.trimmedAudioDuration.toFixed(2)} dtk${batchNote}${midNote}`;
   }
+
+  renderMidCutTags();
   if (tampilkanLog) {
-    setLog(`✂️ Audio dipotong (awal -${trimStartMs} ms, ekor -${trimEndMs} ms) → durasi kini ${state.trimmedAudioDuration.toFixed(2)} dtk.`);
+    setLog(`✓ Audio final diperbarui → ${state.trimmedAudioDuration.toFixed(2)} dtk (potong awal -${trimStartMs}ms, ekor -${trimEndMs}ms, ${state.middleCuts.length} potong tengah).`);
   }
   return true;
 }
 
-document.getElementById('btnApplyTrimMs')?.addEventListener('click', () => terapkanPotongManualMilidetikUI(true));
+// Live timestamp dari player utama
+const mainPlayer = document.getElementById('audioPreview');
+mainPlayer?.addEventListener('timeupdate', () => {
+  const lbl = document.getElementById('livePlayerTime');
+  if (lbl) lbl.textContent = `${mainPlayer.currentTime.toFixed(2)} dtk`;
+});
+
+// ==================== KONTROL POTONG BAGIAN TENGAH ====================
+function renderMidCutTags() {
+  const box = document.getElementById('midCutList');
+  if (!box) return;
+  box.innerHTML = '';
+  state.middleCuts.forEach((c, idx) => {
+    const tag = document.createElement('span');
+    tag.className = 'cut-tag';
+    tag.innerHTML = `#${idx + 1}: ${c.startSec.toFixed(2)}s–${c.endSec.toFixed(2)}s <button type="button" title="Batalkan potongan ini">×</button>`;
+    tag.querySelector('button').addEventListener('click', () => {
+      state.middleCuts.splice(idx, 1);
+      terapkanSemuaPotonganMasterUI(true);
+    });
+    box.appendChild(tag);
+  });
+}
+
+document.getElementById('btnMarkMidStart')?.addEventListener('click', () => {
+  if (!mainPlayer) return;
+  document.getElementById('inputCutMidStart').value = mainPlayer.currentTime.toFixed(2);
+  setLog(`📍 Awal glitch ditandai di ${mainPlayer.currentTime.toFixed(2)} detik.`);
+});
+
+document.getElementById('btnMarkMidEnd')?.addEventListener('click', () => {
+  if (!mainPlayer) return;
+  document.getElementById('inputCutMidEnd').value = mainPlayer.currentTime.toFixed(2);
+  setLog(`📍 Akhir glitch ditandai di ${mainPlayer.currentTime.toFixed(2)} detik.`);
+});
+
+document.getElementById('btnApplyMidCut')?.addEventListener('click', () => {
+  if (!state.baseSilenceTrimmedSamples) return setLog('⚠️ Belum ada audio untuk dipotong!');
+  const s = parseFloat(String(document.getElementById('inputCutMidStart')?.value || '').replace(',', '.'));
+  const e = parseFloat(String(document.getElementById('inputCutMidEnd')?.value || '').replace(',', '.'));
+  if (isNaN(s) || isNaN(e) || e <= s + 0.03) {
+    return setLog('⚠️ Isi rentang detik yang valid (Akhir harus lebih besar dari Mulai minimal 0.05 detik).');
+  }
+  state.middleCuts.push({ startSec: s, endSec: e });
+  document.getElementById('inputCutMidStart').value = '';
+  document.getElementById('inputCutMidEnd').value = '';
+  terapkanSemuaPotonganMasterUI(true);
+  setLog(`✂️ Glitch ${s.toFixed(2)}s – ${e.toFixed(2)}s dibuang mulus (${(e - s).toFixed(2)} dtk dihapus)!`);
+});
+
+document.getElementById('btnUndoMidCut')?.addEventListener('click', () => {
+  if (state.middleCuts.length === 0) return setLog('ℹ️ Tidak ada potongan tengah untuk di-undo.');
+  const last = state.middleCuts.pop();
+  terapkanSemuaPotonganMasterUI(true);
+  setLog(`↩️ Potongan ${last.startSec.toFixed(2)}s–${last.endSec.toFixed(2)}s dibatalkan.`);
+});
+
+document.getElementById('btnResetMidCuts')?.addEventListener('click', () => {
+  state.middleCuts = [];
+  terapkanSemuaPotonganMasterUI(true);
+  setLog('✓ Semua potongan tengah di-reset.');
+});
+
+// ==================== KONTROL PER-BATCH INSPECTOR ====================
+function renderBatchInspector() {
+  const wrap = document.getElementById('boxBatchInspector');
+  const list = document.getElementById('batchListContainer');
+  const badge = document.getElementById('badgeBatchCount');
+  if (!wrap || !list) return;
+
+  if (state.batches.length === 0) {
+    wrap.style.display = 'none';
+    return;
+  }
+
+  wrap.style.display = 'flex';
+  if (badge) badge.textContent = `${state.batches.length} batch`;
+  list.innerHTML = '';
+
+  const sr = state.sampleRate || 24000;
+
+  state.batches.forEach((b, idx) => {
+    const cutSamples = ambilSampelBatchTerpotong(b);
+    const dur = cutSamples.length / sr;
+    if (b.previewUrl) URL.revokeObjectURL(b.previewUrl);
+    b.previewUrl = URL.createObjectURL(float32ArrayToWavBlob(cutSamples, sr));
+
+    const item = document.createElement('div');
+    item.className = 'batch-item';
+
+    const rangeLabel = `Baris ${b.startSentenceIdx + 1}–${b.endSentenceIdx + 1}`;
+    const posLabel = `${formatWaktu(b.masterStartSec || 0)}–${formatWaktu(b.masterEndSec || dur)}`;
+    const tailSentence = b.sentences[b.sentences.length - 1] || '';
+
+    item.innerHTML = `
+      <div class="batch-item-head">
+        <span class="batch-badge">Batch #${idx + 1} • ${rangeLabel}</span>
+        <span class="batch-meta">${dur.toFixed(1)} dtk (${posLabel})</span>
+      </div>
+      <div class="batch-snippet" title="${tailSentence.replace(/"/g, '&quot;')}">Ujung: "${tailSentence}"</div>
+      <audio controls src="${b.previewUrl}" style="width:100%; height:28px;"></audio>
+      <div class="grid-2">
+        <div>
+          <label style="font-size:10px;">Potong Awal (ms)</label>
+          <input type="number" class="inp-b-start" value="${b.trimStartMs || 0}" min="0" step="50" style="padding:4px 6px; font-size:11px;">
+        </div>
+        <div>
+          <label style="font-size:10px;">Potong Ekor (ms)</label>
+          <input type="number" class="inp-b-end" value="${b.trimEndMs || 0}" min="0" step="50" style="padding:4px 6px; font-size:11px;">
+        </div>
+      </div>
+      <div class="row">
+        <button type="button" class="btn-secondary btn-b-150" style="padding:4px; font-size:10px;">+150ms</button>
+        <button type="button" class="btn-secondary btn-b-300" style="padding:4px; font-size:10px;">+300ms</button>
+        <button type="button" class="btn-secondary btn-b-reset" style="padding:4px; font-size:10px;">0ms</button>
+        <button type="button" class="btn-chip btn-b-regen" style="padding:4px 6px; font-size:10px;" title="Generate ulang batch ini saja">🔄 Ulang</button>
+        <button type="button" class="btn-chip btn-b-dl" style="padding:4px 6px; font-size:10px;" title="Unduh WAV batch ini saja">⬇️</button>
+      </div>
+    `;
+
+    const inpStart = item.querySelector('.inp-b-start');
+    const inpEnd = item.querySelector('.inp-b-end');
+
+    const applyBatchTrim = () => {
+      b.trimStartMs = Math.max(0, parseInt(inpStart.value || '0', 10) || 0);
+      b.trimEndMs = Math.max(0, parseInt(inpEnd.value || '0', 10) || 0);
+      rebuildMasterFromBatches(false);
+      setLog(`✂️ Batch #${idx + 1} dipotong (awal -${b.trimStartMs}ms, ekor -${b.trimEndMs}ms) → master otomatis disambung ulang!`);
+    };
+
+    inpStart.addEventListener('change', applyBatchTrim);
+    inpEnd.addEventListener('change', applyBatchTrim);
+    item.querySelector('.btn-b-150').addEventListener('click', () => {
+      inpEnd.value = String((parseInt(inpEnd.value || '0', 10) || 0) + 150);
+      applyBatchTrim();
+    });
+    item.querySelector('.btn-b-300').addEventListener('click', () => {
+      inpEnd.value = String((parseInt(inpEnd.value || '0', 10) || 0) + 300);
+      applyBatchTrim();
+    });
+    item.querySelector('.btn-b-reset').addEventListener('click', () => {
+      inpStart.value = '0';
+      inpEnd.value = '0';
+      applyBatchTrim();
+    });
+    item.querySelector('.btn-b-dl').addEventListener('click', () => {
+      const num = String(idx + 1).padStart(2, '0');
+      unduhUrl(b.previewUrl, `VO-${num}-${namaFileAman()}.wav`);
+    });
+    item.querySelector('.btn-b-regen').addEventListener('click', async (ev) => {
+      const btnRegen = ev.currentTarget;
+      const keys = ambilDaftarApiKeyValid();
+      if (keys.length === 0) return setLog('⚠️ Masukkan Gemini API Key terlebih dahulu!');
+      const customVoice = document.getElementById('inputCustomVoice')?.value.trim();
+      const selectedVoice = customVoice || document.getElementById('selectVoiceName')?.value || state.voiceTerakhir || 'Fola';
+      const th = parseFloat(String(document.getElementById('inputThresholdDb')?.value || '-38').replace(',', '.'));
+      const ms = parseFloat(String(document.getElementById('inputMinSilence')?.value || '0.30').replace(',', '.'));
+
+      btnRegen.disabled = true;
+      btnRegen.textContent = '⏳';
+      try {
+        setLog(`🔄 Membuat ulang khusus Batch #${idx + 1} (${selectedVoice})...`);
+        const freshRaw = await generateSatuBatchTts(b.text, selectedVoice, keys, sr);
+        const freshTrimmed = potongJedaFloat32(freshRaw, sr, th, ms);
+        b.rawSamples = freshRaw;
+        b.trimmedSamples = freshTrimmed.samples;
+        b.trimStartMs = 0;
+        b.trimEndMs = 0;
+        rebuildMasterFromBatches(false);
+        setLog(`✓ Batch #${idx + 1} berhasil digenerate ulang & langsung tersambung ke master!`);
+      } catch (err) {
+        setLog('⚠️ ' + err.message);
+      } finally {
+        btnRegen.disabled = false;
+        btnRegen.textContent = '🔄 Ulang';
+      }
+    });
+
+    list.appendChild(item);
+  });
+}
+
+// ==================== MUAT FILE WAV LOKAL (UNTUK POTONG GLITCH AUDIO LAMA) ====================
+document.getElementById('btnMuatWavLokal')?.addEventListener('click', () => {
+  document.getElementById('inputLoadWav')?.click();
+});
+
+document.getElementById('inputLoadWav')?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    setLog(`📂 Membaca audio "${file.name}"...`);
+    const buf = await file.arrayBuffer();
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const decoded = await ctx.decodeAudioData(buf);
+    const ch0 = decoded.getChannelData(0);
+    const samples = new Float32Array(ch0);
+    const sr = decoded.sampleRate;
+    await ctx.close();
+
+    state.batches = [];
+    state.middleCuts = [];
+    state.sampleRate = sr;
+    state.voiceTerakhir = file.name.replace(/\.[^.]+$/, '');
+    state.rawSamples = samples;
+    state.baseSilenceTrimmedSamples = new Float32Array(samples);
+    state.rawAudioOriginalDuration = samples.length / sr;
+
+    if (urlAudioAktif.raw) URL.revokeObjectURL(urlAudioAktif.raw);
+    urlAudioAktif.raw = URL.createObjectURL(float32ArrayToWavBlob(samples, sr));
+
+    document.getElementById('inputTrimStartMs').value = '0';
+    document.getElementById('inputTrimEndMs').value = '0';
+    rebuildMasterFromBatches(false);
+    setLog(`✓ "${file.name}" siap (${state.rawAudioOriginalDuration.toFixed(2)} dtk)! Silakan potong glitch di tengah atau ekor.`);
+  } catch (err) {
+    setLog('⚠️ Gagal membaca file audio: ' + err.message);
+  } finally {
+    e.target.value = '';
+  }
+});
+
+// ==================== KONTROL TRIM GLOBAL & UNDUH ====================
+document.getElementById('btnApplyTrimMs')?.addEventListener('click', () => terapkanSemuaPotonganMasterUI(true));
 [['btnQuickTrim150', 150], ['btnQuickTrim300', 300]].forEach(([id, ms]) =>
   document.getElementById(id)?.addEventListener('click', () => {
     const inp = document.getElementById('inputTrimEndMs');
     if (!inp) return;
     inp.value = String((Math.max(0, parseInt(inp.value || '0', 10) || 0)) + ms);
-    terapkanPotongManualMilidetikUI(true);
+    terapkanSemuaPotonganMasterUI(true);
   })
 );
 document.getElementById('btnResetTrimMs')?.addEventListener('click', () => {
   if (document.getElementById('inputTrimStartMs')) document.getElementById('inputTrimStartMs').value = '0';
   if (document.getElementById('inputTrimEndMs')) document.getElementById('inputTrimEndMs').value = '0';
-  terapkanPotongManualMilidetikUI(true);
+  terapkanSemuaPotonganMasterUI(true);
 });
 
-// Potong jeda ulang pada audio mentah dengan Kepekaan diam / Jeda dibiarkan yang baru
 document.getElementById('btnPotongJeda')?.addEventListener('click', () => {
-  if (!state.rawSamples) return setLog('⚠️ Buat suara VO dulu!');
+  if (!state.rawSamples && state.batches.length === 0) return setLog('⚠️ Buat suara VO atau muat audio dulu!');
   const th = parseFloat(String(document.getElementById('inputThresholdDb')?.value || '-38').replace(',', '.'));
   const ms = parseFloat(String(document.getElementById('inputMinSilence')?.value || '0.30').replace(',', '.'));
-  const hasil = potongJedaFloat32(state.rawSamples, state.baseSilenceTrimmedSr || 24000, th, ms);
-  state.baseSilenceTrimmedSamples = hasil.samples;
-  terapkanPotongManualMilidetikUI(false);
-  setLog('✓ Jeda hening diterapkan ulang pada audio mentah (' + state.trimmedAudioDuration.toFixed(2) + ' dtk).');
+  const sr = state.sampleRate || 24000;
+  if (state.batches.length > 0) {
+    state.batches.forEach((b) => {
+      b.trimmedSamples = potongJedaFloat32(b.rawSamples, sr, th, ms).samples;
+    });
+    rebuildMasterFromBatches(false);
+  } else {
+    state.baseSilenceTrimmedSamples = potongJedaFloat32(state.rawSamples, sr, th, ms).samples;
+    terapkanSemuaPotonganMasterUI(false);
+  }
+  setLog('✓ Jeda hening diterapkan ulang (' + state.trimmedAudioDuration.toFixed(2) + ' dtk).');
 });
 
 document.getElementById('btnUnduhWavTrim')?.addEventListener('click', () => {
@@ -1449,9 +1627,19 @@ document.getElementById('btnUnduhPaket')?.addEventListener('click', () => {
 document.getElementById('btnUnduhWavAsli')?.addEventListener('click', () => {
   if (urlAudioAktif.raw) unduhUrl(urlAudioAktif.raw, `vo-${namaFileAman()}-asli.wav`);
 });
+document.getElementById('btnUnduhSemuaBatch')?.addEventListener('click', () => {
+  if (state.batches.length === 0) return;
+  const slug = namaFileAman();
+  state.batches.forEach((b, idx) => {
+    setTimeout(() => {
+      const num = String(idx + 1).padStart(2, '0');
+      if (b.previewUrl) unduhUrl(b.previewUrl, `VO-${num}-${slug}.wav`);
+    }, idx * 350);
+  });
+  setLog(`🗂️ Mengunduh ${state.batches.length} file WAV batch terpisah (siap masuk timing.py)...`);
+});
 
-
-// BUAT SUARA VO INSTAN (MURNI gemini-3.8-flash-tts + MULTI-API KEY ROTATION)
+// ==================== BUAT SUARA VO INSTAN (MULTI-BATCH SIMPAN PER POTONGAN) ====================
 document.getElementById('btnBuatSuaraLangsung').addEventListener('click', async () => {
   const naskah = document.getElementById('inputNaskah').value.trim();
   if (!naskah) return setLog('⚠️ Naskah masih kosong!');
@@ -1462,175 +1650,66 @@ document.getElementById('btnBuatSuaraLangsung').addEventListener('click', async 
   const customVoice = document.getElementById('inputCustomVoice')?.value.trim();
   const selectedVoice = customVoice || document.getElementById('selectVoiceName')?.value || 'Fola';
   const btn = document.getElementById('btnBuatSuaraLangsung');
-
   btn.disabled = true;
 
   try {
-    const barisKalimat = naskah
-      .replace(/<[^>]+>/g, '')
-      .replace(/\*/g, '')
-      .split(/\n+/)
-      .map((s) => s.trim())
-      .filter((s) => s.split(/\s+/).length >= 3);
+    const barisKalimat = ambilBarisUcapan(naskah);
+    if (barisKalimat.length === 0) throw new Error('Naskah terlalu pendek (minimal 3 kata per baris).');
     state.barisNaskahAsli = barisKalimat.slice();
 
-    const CHUNK_SIZE = 12;
+    const CHUNK_SIZE = ambilChunkSize();
     const batchDefs = [];
     for (let i = 0; i < barisKalimat.length; i += CHUNK_SIZE) {
+      const slice = barisKalimat.slice(i, i + CHUNK_SIZE);
       batchDefs.push({
+        index: batchDefs.length,
         startSentenceIdx: i,
         endSentenceIdx: Math.min(barisKalimat.length - 1, i + CHUNK_SIZE - 1),
-        sentences: barisKalimat.slice(i, i + CHUNK_SIZE),
-        text: barisKalimat
-          .slice(i, i + CHUNK_SIZE)
-          .map((s) => (/[.!?]$/.test(s) ? s : s + '.'))
-          .join(' ')
+        sentences: slice,
+        text: slice.map((s) => (/[.!?]$/.test(s) ? s : s + '.')).join(' ')
       });
     }
 
-    const rawDb = String(document.getElementById('inputThresholdDb')?.value || '-38').replace(
-      ',',
-      '.'
-    );
-    const rawSilence = String(document.getElementById('inputMinSilence')?.value || '0.30').replace(
-      ',',
-      '.'
-    );
-    const thresholdDb = parseFloat(rawDb) || -38;
-    const minSilenceSec = parseFloat(rawSilence) || 0.30;
+    const thresholdDb = parseFloat(String(document.getElementById('inputThresholdDb')?.value || '-38').replace(',', '.')) || -38;
+    const minSilenceSec = parseFloat(String(document.getElementById('inputMinSilence')?.value || '0.30').replace(',', '.')) || 0.30;
     const sampleRate = 24000;
 
-    const rawPcmChunks = [];
-    const trimmedPcmChunks = [];
-    const batchAnchors = [];
-    const allPauseValleys = [];
-
-    const interBatchSilence = new Float32Array(Math.floor(sampleRate * 0.18));
-    let runningTrimmedSec = 0;
-    let runningRawSec = 0;
+    // Bersihkan URL batch lama
+    state.batches.forEach((b) => { if (b.previewUrl) URL.revokeObjectURL(b.previewUrl); });
+    state.batches = [];
+    state.middleCuts = [];
+    state.sampleRate = sampleRate;
+    state.voiceTerakhir = selectedVoice;
+    document.getElementById('inputTrimStartMs').value = '0';
+    document.getElementById('inputTrimEndMs').value = '0';
 
     for (let c = 0; c < batchDefs.length; c++) {
       const bDef = batchDefs[c];
-      btn.textContent =
-        batchDefs.length > 1
-          ? `⏳ Memproses Suara Batch ${c + 1}/${batchDefs.length} (${selectedVoice})...`
-          : `⏳ Memproses Suara (${selectedVoice})...`;
-      setLog(`Membuat suara narasi via Gemini 3.8 Flash TTS (Voice: ${selectedVoice})...`);
+      btn.textContent = batchDefs.length > 1
+        ? `⏳ Suara Batch ${c + 1}/${batchDefs.length} (${selectedVoice})...`
+        : `⏳ Memproses Suara (${selectedVoice})...`;
+      setLog(`🎙️ Generate Batch ${c + 1}/${batchDefs.length} via Gemini 3.8 Flash TTS (${selectedVoice})...`);
 
-      let cleanFloat32 = null;
-      let lastError = '';
-      const totalAttempts = Math.max(4, keys.length * 2);
-
-      for (let attempt = 0; attempt < totalAttempts; attempt++) {
-        const currentKey = keys[state.activeApiKeyIndex % keys.length];
-        updateApiBadge();
-
-        try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent?key=${currentKey}`;
-          const res = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: susunTeksTts(bDef.text) }] }],
-              generationConfig: {
-                responseModalities: ['AUDIO'],
-                speechConfig: {
-                  voiceConfig: { prebuiltVoiceConfig: { voiceName: selectedVoice } }
-                }
-              }
-            })
-          });
-
-          const data = await res.json();
-          if (res.ok) {
-            const b64 = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-            if (b64) {
-              cleanFloat32 = base64PcmToCleanFloat32(b64, sampleRate);
-              break;
-            } else {
-              lastError = 'Respons API tidak berisi data audio.';
-            }
-          } else {
-            lastError = data?.error?.message || `HTTP ${res.status}`;
-            const isQuotaErr =
-              res.status === 429 || /quota|rate|limit|exhausted/i.test(lastError);
-
-            if (isQuotaErr && keys.length > 1) {
-              state.activeApiKeyIndex = (state.activeApiKeyIndex + 1) % keys.length;
-              updateApiBadge();
-              setLog(
-                `🔄 Kuota TTS Key sebelumnya penuh, otomatis beralih ke API Key #${state.activeApiKeyIndex + 1}...`
-              );
-              await new Promise((r) => setTimeout(r, 400));
-              continue;
-            }
-
-            if (res.status === 503 || res.status === 429 || res.status >= 500) {
-              const jeda = (attempt + 1) * 2000;
-              setLog(`⚠️ Server TTS sibuk (${res.status}), mencoba ulang... (${jeda / 1000}s)`);
-              await new Promise((r) => setTimeout(r, jeda));
-              continue;
-            }
-            break;
-          }
-        } catch (e) {
-          lastError = e.message;
-          await new Promise((r) => setTimeout(r, 1500));
-        }
-      }
-
-      if (!cleanFloat32) throw new Error(`Gemini 3.8 Flash TTS gagal: ${lastError}`);
-
-      rawPcmChunks.push(cleanFloat32);
-      runningRawSec += cleanFloat32.length / sampleRate;
-
+      const cleanFloat32 = await generateSatuBatchTts(bDef.text, selectedVoice, keys, sampleRate);
       const trimmedBatch = potongJedaFloat32(cleanFloat32, sampleRate, thresholdDb, minSilenceSec);
-      const batchStartSec = runningTrimmedSec;
-      const batchEndSec = batchStartSec + trimmedBatch.duration;
 
-      trimmedBatch.pauseValleys.forEach((pv) => {
-        allPauseValleys.push({ time: batchStartSec + pv.time, duration: pv.duration });
+      state.batches.push({
+        ...bDef,
+        rawSamples: cleanFloat32,
+        trimmedSamples: trimmedBatch.samples,
+        trimStartMs: 0,
+        trimEndMs: 0,
+        previewUrl: null
       });
 
-      batchAnchors.push({
-        startSentenceIdx: bDef.startSentenceIdx,
-        endSentenceIdx: bDef.endSentenceIdx,
-        startSec: batchStartSec,
-        endSec: batchEndSec
-      });
-
-      trimmedPcmChunks.push(trimmedBatch.samples);
-      runningTrimmedSec = batchEndSec;
-
-      if (c < batchDefs.length - 1) {
-        rawPcmChunks.push(interBatchSilence);
-        trimmedPcmChunks.push(interBatchSilence);
-        const gapDur = interBatchSilence.length / sampleRate;
-        allPauseValleys.push({ time: runningTrimmedSec + gapDur / 2, duration: gapDur });
-        runningTrimmedSec += gapDur;
-        runningRawSec += gapDur;
-      }
+      // Update progres langsung di UI setiap selesai 1 batch (jadi kalau batch 6 gagal, batch 1-5 sudah tersimpan!)
+      rebuildMasterFromBatches(false);
     }
 
-    const mergeArrays = (arrList) => {
-      const total = arrList.reduce((acc, a) => acc + a.length, 0);
-      const out = new Float32Array(total);
-      let off = 0;
-      for (const a of arrList) {
-        out.set(a, off);
-        off += a.length;
-      }
-      return out;
-    };
-
-    const masterRawSamples = mergeArrays(rawPcmChunks);
-    const masterTrimmedSamples = mergeArrays(trimmedPcmChunks);
-
-    tampilkanHasilAudio(masterRawSamples, masterTrimmedSamples, sampleRate, selectedVoice, runningRawSec);
-    kalibrasiDariHasil(masterTrimmedSamples.length / sampleRate, barisKalimat);
-    setLog(`✓ Suara (${selectedVoice}) selesai! Dengar di player, lalu unduh WAV + naskah.`);
+    kalibrasiDariHasil(state.trimmedAudioDuration, barisKalimat);
+    setLog(`✓ Selesai (${state.batches.length} batch, ${state.trimmedAudioDuration.toFixed(2)} dtk)! Cek ekor tiap batch di bawah atau potong tengah jika ada glitch.`);
   } catch (err) {
-    setLog('⚠️ ' + err.message);
+    setLog('⚠️ ' + err.message + (state.batches.length > 0 ? ` (${state.batches.length} batch awal sudah aman di bawah!)` : ''));
   } finally {
     btn.disabled = false;
     btn.textContent = '⚡ Buat Suara VO Instan';

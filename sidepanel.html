@@ -2,22 +2,22 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8">
-  <title>SOTA TTS Cepat</title>
+  <title>SOTA TTS Flow</title>
   <link rel="stylesheet" href="sidepanel.css">
 </head>
 <body>
   <div class="top-brand-bar">
     <div class="brand-title">
       <span class="brand-logo">TTS</span>
-      <span>SOTA TTS Cepat</span>
+      <span>SOTA TTS Flow <small style="color:#6ee7b7;font-weight:700;">v1.1 Long</small></span>
     </div>
     <button id="btnToggleApiDrawer" class="btn-chip" title="Pengaturan API Key">🔑 API Key</button>
   </div>
 
   <!-- KOTAK API KEY (MULTI-KEY AUTO-ROTATE SAAT KENA LIMIT) -->
-  <div id="apiDrawer" class="card" style="display:flex; margin-bottom:8px; border-color:#10b981;">
+  <div id="apiDrawer" class="card" style="display:flex; border-color:#10b981;">
     <div style="display:flex; justify-content:space-between; align-items:center;">
-      <label style="margin:0; color:#6ee7b7;">🔑 Gemini API Key (3.5 Flash Lite & 3.8 Flash TTS)</label>
+      <label style="margin:0; color:#6ee7b7;">🔑 Gemini API Key (3.5 Flash Lite &amp; 3.8 Flash TTS)</label>
       <span id="badgeApiStatus" style="font-size:10px; font-weight:700; color:#93c5fd;">Belum Diisi</span>
     </div>
     <div class="row">
@@ -27,7 +27,7 @@
     <small style="color:#94a3b8; font-size:9.5px;">Tips Anti-Limit: tempel beberapa API Key sekaligus (pisahkan dengan koma <b>,</b>) agar otomatis pindah ke Key berikutnya saat kuota penuh.</small>
   </div>
 
-  <div id="statusLog" class="status-box">Siap! Ketik judul, tulis atau edit naskah, lalu buat suara.</div>
+  <div id="statusLog" class="status-box">Siap! Ketik judul, tulis atau tempel naskah panjang, lalu buat suara.</div>
 
   <div class="card">
     <h3>Judul video</h3>
@@ -64,15 +64,15 @@
     <label>Format konten</label>
     <select id="selectFormatKonten">
       <option value="Sejarah penemuan">Sejarah penemuan — Asal-usul inovasi mengubah dunia</option>
-      <option value="Kisah tokoh">Kisah tokoh — Perjalanan hidup & titik balik tokoh besar</option>
-      <option value="Misteri belum terpecahkan">Misteri belum terpecahkan — Mengulas teka-teki & spekulasi</option>
-      <option value="Bagaimana jika">Bagaimana jika — Eksperimen pikiran & skenario ekstrem</option>
-      <option value="Hidup di zaman dulu">Hidup di zaman dulu — Sisi gelap & realita masa lampau</option>
+      <option value="Kisah tokoh">Kisah tokoh — Perjalanan hidup &amp; titik balik tokoh besar</option>
+      <option value="Misteri belum terpecahkan">Misteri belum terpecahkan — Mengulas teka-teki &amp; spekulasi</option>
+      <option value="Bagaimana jika">Bagaimana jika — Eksperimen pikiran &amp; skenario ekstrem</option>
+      <option value="Hidup di zaman dulu">Hidup di zaman dulu — Sisi gelap &amp; realita masa lampau</option>
       <option value="Fakta aneh">Fakta aneh — Fenomena unik di luar nalar</option>
       <option value="Top / ranking">Top / ranking — Daftar peringkat paling ekstrem</option>
       <option value="Cara kerja">Cara kerja — Penjelasan mekanisme secara visual</option>
       <option value="Kronologi peristiwa">Kronologi peristiwa — Detik-detik kejadian bersejarah</option>
-      <option value="Cerita rakyat Nusantara">Cerita rakyat Nusantara — Legenda & mitos lokal</option>
+      <option value="Cerita rakyat Nusantara">Cerita rakyat Nusantara — Legenda &amp; mitos lokal</option>
     </select>
 
     <div class="grid-3">
@@ -86,11 +86,15 @@
         </select>
       </div>
       <div>
-        <label>Durasi</label>
+        <label>Durasi target</label>
         <select id="selectDurasi">
-          <option value="1" selected>1 menit (Shorts)</option>
+          <option value="1" selected>1 mnt (Shorts)</option>
           <option value="2">± 2 menit</option>
           <option value="3">± 3 menit</option>
+          <option value="5">± 5 menit</option>
+          <option value="10">± 10 menit</option>
+          <option value="15">± 15 menit</option>
+          <option value="20">± 20 menit</option>
         </select>
       </div>
       <div>
@@ -104,7 +108,7 @@
 
     <div id="estimasiNaskahInfo" style="font-size:11px; color:#94a3b8;">± 100 kata • 10 kalimat</div>
 
-    <div id="sotaResearchSourceBar" style="background:#08120e; border:1px solid #1b352a; border-radius:8px; padding:7px 8px; margin:2px 0; display:flex; flex-direction:column; gap:5px;">
+    <div id="sotaResearchSourceBar" class="sub-panel">
       <div style="display:flex; justify-content:space-between; align-items:center;">
         <strong style="color:#6ee7b7; font-size:10.5px;">🌐 Sumber Riset Konten:</strong>
         <span id="badgeSourceInfo" style="font-size:9.5px; color:#94a3b8;">Klik bebas untuk ganti mode</span>
@@ -120,23 +124,23 @@
 
     <button id="btnTulisNaskah" class="btn-primary">✍️ Tulis naskah dari judul</button>
 
-    <label>Naskah (1 baris = 1 kalimat/frasa; bebas diedit)</label>
-    <textarea id="inputNaskah" rows="10" placeholder="Naskah akan muncul di sini, atau tempel naskahmu sendiri..."></textarea>
+    <label>Naskah (1 baris = 1 kalimat/frasa; bebas tempel naskah panjang 1–20 menit)</label>
+    <textarea id="inputNaskah" rows="10" placeholder="Naskah akan muncul di sini, atau tempel naskah panjangmu sendiri..."></textarea>
     <div id="infoDurasi" style="font-size:11px; color:#94a3b8;">📏 Naskah kosong.</div>
 
-    <div style="background:#08120e; border:1px solid #1b352a; border-radius:8px; padding:8px; display:flex; flex-direction:column; gap:6px;">
-      <strong style="color:#6ee7b7; font-size:11px;">🎙️ Pengaturan Suara</strong>
+    <div class="sub-panel">
+      <strong style="color:#6ee7b7; font-size:11px;">🎙️ Pengaturan Suara &amp; Batch</strong>
       <div class="grid-2">
         <div>
           <label>Karakter suara</label>
           <select id="selectVoiceName">
-            <optgroup label="Favorit & Tutor (AI Studio)">
+            <optgroup label="Favorit &amp; Tutor (AI Studio)">
               <option value="Fola" selected>Fola (Default Natural)</option>
               <option value="Bodi">Bodi (Tutor • Low Pitch, Quiet)</option>
               <option value="Lumi">Lumi (Tutor • Low Pitch, Warm)</option>
               <option value="Sola">Sola (Tutor • High Pitch, Gentle)</option>
             </optgroup>
-            <optgroup label="Commercial & Storyteller">
+            <optgroup label="Commercial &amp; Storyteller">
               <option value="Koda">Koda (Commercial • Medium-Low)</option>
               <option value="Nika">Nika (Commercial • Medium, Warm)</option>
               <option value="Tavi">Tavi (Commercial • Medium-High)</option>
@@ -158,6 +162,17 @@
         </div>
       </div>
 
+      <div class="grid-2">
+        <div>
+          <label>Kalimat per batch (anti-napas habis)</label>
+          <input type="number" id="inputChunkSize" value="10" min="4" max="15" step="1">
+        </div>
+        <div>
+          <label>Jeda sambungan batch (dtk)</label>
+          <input type="text" id="inputBatchGap" value="0.35">
+        </div>
+      </div>
+
       <label style="margin:0;">Preset gaya (memilih voice yang cocok)</label>
       <select id="selectStyleSuara">
         <option value="standar" selected>Standar (tanpa instruksi)</option>
@@ -168,7 +183,7 @@
         <option value="tenang">🌙 Tenang &amp; lembut</option>
       </select>
       <textarea id="inputStyleTTS" rows="2" readonly style="min-height:40px; font-size:10.5px; color:#94a3b8;"></textarea>
-      <small style="color:#94a3b8; font-size:9.5px;">Preset hanya memilih voice di atas. <b>Tidak ada teks style yang dikirim ke TTS</b> (model akan membacakannya). Kotak abu-abu berisi deskripsi gaya untuk disalin manual ke kolom style di Google AI Studio.</small>
+      <small style="color:#94a3b8; font-size:9.5px;">Preset hanya memilih voice di atas. <b>Tidak ada teks style yang dikirim ke TTS</b> (model akan membacakannya).</small>
 
       <label style="margin:0;">Kamus pelafalan (satu per baris: asli = ucapan)</label>
       <textarea id="inputKamus" rows="4" style="min-height:70px; font-size:11px;"># Hanya memengaruhi suara. naskah.txt tetap teks asli.
@@ -187,13 +202,22 @@ dll = dan lain-lain</textarea>
     </div>
 
     <button id="btnBuatSuaraLangsung" class="btn-primary">⚡ Buat Suara VO Instan</button>
-
   </div>
 
+  <!-- KARTU AUDIO BERSIH & EDITOR GLITCH TENGAH + PER BATCH -->
   <div class="card">
-    <div style="display:flex; justify-content:space-between; align-items:center;">
-      <h3>Audio bersih</h3>
-      <button id="btnPotongJeda" class="btn-secondary">✂️ Potong jeda</button>
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+      <h3>Audio bersih &amp; bedah glitch</h3>
+      <button id="btnPotongJeda" class="btn-secondary" style="flex:0 0 auto;">✂️ Potong jeda</button>
+    </div>
+
+    <!-- Muat WAV lama kalau mau potong glitch file yang sudah ada -->
+    <div class="sub-panel">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+        <span style="font-size:10.5px; color:#94a3b8;">Punya file WAV lama yang ada glitch di tengah?</span>
+        <button id="btnMuatWavLokal" class="btn-chip" type="button">📂 Muat WAV</button>
+      </div>
+      <input type="file" id="inputLoadWav" accept="audio/*" style="display:none;">
     </div>
 
     <div class="grid-2">
@@ -207,9 +231,63 @@ dll = dan lain-lain</textarea>
       </div>
     </div>
 
-    <div style="background:#08120e; border:1px solid #1b352a; border-radius:8px; padding:8px; margin:4px 0; display:flex; flex-direction:column; gap:6px;">
+    <!-- 1. HASIL PLAYER UTAMA (DI ATAS AGAR MUDAH CEK DETIK GLITCH) -->
+    <div id="boxHasilAudio" class="audio-result">
+      <div class="stats-grid-3">
+        <div class="stat-box"><strong id="statAsli">0:00</strong><br><small>durasi asli</small></div>
+        <div class="stat-box"><strong id="statBersih">0:00</strong><br><small>audio final</small></div>
+        <div class="stat-box"><strong id="statHemat">-0.0 dtk</strong><br><small>total dipotong</small></div>
+      </div>
+      <audio id="audioPreview" controls style="width:100%; height:34px;"></audio>
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <strong style="color:#6ee7b7; font-size:11px;">⏱️ Potong Manual Audio (Milidetik / ms) — Basmi Glitch Mandiri:</strong>
+        <div id="infoHasilAudio" style="font-size:10.5px; color:#94a3b8;"></div>
+        <span id="livePlayerTime" style="font-family:Consolas,monospace; font-size:11px; color:#6ee7b7; font-weight:700;">0.00 dtk</span>
+      </div>
+      <div class="row">
+        <button id="btnUnduhWavTrim" class="btn-primary">⬇️ Unduh WAV Final</button>
+        <button id="btnUnduhWavAsli" class="btn-secondary">⬇️ WAV asli</button>
+      </div>
+      <div class="row">
+        <button id="btnUnduhNaskah" class="btn-secondary">⬇️ Naskah .txt</button>
+        <button id="btnUnduhPaket" class="btn-secondary" style="border-color:#10b981; color:#6ee7b7;">📦 WAV + naskah</button>
+      </div>
+      <button id="btnUnduhSemuaBatch" class="btn-secondary" style="display:none; border-color:#38bdf8; color:#7dd3fc;">🗂️ Unduh Semua Batch Terpisah (VO-01, VO-02...)</button>
+    </div>
+
+    <!-- 2. PEMOTONG BAGIAN TENGAH AUDIO (BASMI GLITCH DETIK 49-51 ATAU TENGAH VIDEO PANJANG) -->
+    <div class="sub-panel-warn">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong style="color:#fda4af; font-size:11px;">✂️ Hapus Glitch di Tengah Audio (Rentang Detik):</strong>
+        <button id="btnResetMidCuts" class="btn-chip" style="font-size:10px; padding:2px 6px;">Reset Tengah</button>
+      </div>
+      <small style="color:#cbd5e1; font-size:10px;">Putar player di atas, pause tepat di awal glitch lalu klik <b>📍 Dari</b>, geser ke akhir glitch klik <b>📍 Sampai</b>, lalu potong.</small>
+      <div class="grid-2">
+        <div>
+          <label>Mulai glitch (detik)</label>
+          <div class="row">
+            <input type="number" id="inputCutMidStart" value="" min="0" step="0.05" placeholder="mis. 49.80">
+            <button id="btnMarkMidStart" class="btn-chip" type="button" style="flex:0 0 auto;" title="Ambil posisi detik player saat ini">📍 Dari</button>
+          </div>
+        </div>
+        <div>
+          <label>Akhir glitch (detik)</label>
+          <div class="row">
+            <input type="number" id="inputCutMidEnd" value="" min="0" step="0.05" placeholder="mis. 51.30">
+            <button id="btnMarkMidEnd" class="btn-chip" type="button" style="flex:0 0 auto;" title="Ambil posisi detik player saat ini">📍 Sampai</button>
+          </div>
+        </div>
+      </div>
+      <div class="row">
+        <button id="btnApplyMidCut" class="btn-danger" type="button">✂️ Buang Bagian Tengah Ini</button>
+        <button id="btnUndoMidCut" class="btn-secondary" type="button" style="flex:0 0 auto;">↩️ Undo</button>
+      </div>
+      <div id="midCutList" class="cut-tag-list"></div>
+    </div>
+
+    <!-- 3. POTONG AWAL & EKOR GLOBAL (MS) -->
+    <div class="sub-panel">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong style="color:#6ee7b7; font-size:11px;">⏱️ Potong Awal &amp; Ekor Akhir Global (ms):</strong>
         <button id="btnResetTrimMs" class="btn-chip" style="font-size:10px; padding:2px 6px;">Reset 0ms</button>
       </div>
       <div class="grid-2">
@@ -225,26 +303,18 @@ dll = dan lain-lain</textarea>
       <div class="row">
         <button id="btnQuickTrim150" class="btn-secondary" style="font-size:10.5px; padding:4px;" title="Tambah 150ms potongan ekor">+150ms Ekor</button>
         <button id="btnQuickTrim300" class="btn-secondary" style="font-size:10.5px; padding:4px;" title="Tambah 300ms potongan ekor">+300ms Ekor</button>
-        <button id="btnApplyTrimMs" class="btn-primary" style="font-size:11px; padding:5px 8px;">✂️ Potong Milidetik Sekarang</button>
+        <button id="btnApplyTrimMs" class="btn-primary" style="font-size:11px; padding:5px 8px;">✂️ Terapkan</button>
       </div>
     </div>
 
-    <div id="boxHasilAudio" class="audio-result">
-      <div class="stats-grid-3">
-        <div class="stat-box"><strong id="statAsli">0:00</strong><br><small>durasi asli</small></div>
-        <div class="stat-box"><strong id="statBersih">0:00</strong><br><small>setelah dipotong</small></div>
-        <div class="stat-box"><strong id="statHemat">-0.0 dtk</strong><br><small>total dipotong</small></div>
+    <!-- 4. INSPEKTOR PER BATCH (POTONG EKOR / ULANG 1 BATCH SAJA TANPA ULANG 20 MENIT) -->
+    <div id="boxBatchInspector" class="sub-panel" style="display:none;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong style="color:#7dd3fc; font-size:11px;">🧩 Kontrol Per Batch (Potong Ekor / Ulang 1 Batch):</strong>
+        <span id="badgeBatchCount" style="font-size:10px; color:#94a3b8;">0 batch</span>
       </div>
-      <audio id="audioPreview" controls style="width:100%; height:34px;"></audio>
-      <div id="infoHasilAudio" style="font-size:10.5px; color:#94a3b8;"></div>
-      <div class="row">
-        <button id="btnUnduhWavTrim" class="btn-primary">⬇️ Unduh WAV (hasil potong)</button>
-        <button id="btnUnduhWavAsli" class="btn-secondary">⬇️ WAV asli</button>
-      </div>
-      <div class="row">
-        <button id="btnUnduhNaskah" class="btn-secondary">⬇️ Naskah .txt</button>
-        <button id="btnUnduhPaket" class="btn-secondary" style="border-color:#10b981; color:#6ee7b7;">📦 WAV + naskah</button>
-      </div>
+      <small style="color:#94a3b8; font-size:10px;">Glitch paling sering muncul di ekor tiap batch. Potong ekor batch yang kotor atau klik <b>🔄 Ulang</b> — audio final otomatis tersambung ulang!</small>
+      <div id="batchListContainer" class="batch-list"></div>
     </div>
   </div>
 

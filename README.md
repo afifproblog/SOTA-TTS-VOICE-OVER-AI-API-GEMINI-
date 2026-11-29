@@ -1,4 +1,4 @@
-# 🎙️ SOTA TTS Cepat (v1.1 — Long-Script Edition)
+# 🎙️ SOTA TTS Flow (v1.1 — Long-Script Edition)
 
 ![Manifest V3](https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-10b981?style=for-the-badge&logo=googlechrome&logoColor=white)
 ![Vanilla JS](https://img.shields.io/badge/JavaScript-Vanilla%20ES6%2B-f59e0b?style=for-the-badge&logo=javascript&logoColor=black)
@@ -6,9 +6,6 @@
 ![Gemini API](https://img.shields.io/badge/Powered%20by-Gemini%20API-6366f1?style=for-the-badge&logo=googlegemini&logoColor=white)
 
 Ekstensi Chrome berbasis **Side Panel** untuk mempercepat produksi *Voice Over* (VO) kreator konten—dari riset & penulisan naskah **1 hingga 20 menit**, generasi audio multi-batch berbasis **Gemini TTS**, hingga pembersihan jeda dan bedah *glitch* langsung di browser tanpa server tambahan.
-
-<!-- Tip untuk GitHub & Threads: simpan 1-2 screenshot tampilan Side Panel di folder assets/ lalu hapus komentar ini -->
-<!-- ![Preview SOTA TTS Cepat](assets/preview-sidepanel.png) -->
 
 ---
 
@@ -20,7 +17,7 @@ Produksi VO panjang (5–20 menit) menggunakan TTS AI sering mentok di empat mas
 3. **Napas AI habis & muncul *glitch static/crackle*** di ujung batch—yang ketika digabung langsung berubah menjadi *glitch* di tengah audio.
 4. **Harus mengulang dari nol** saat hanya 1 segmen yang rusak atau perlu membuka DAW terpisah hanya untuk memotong 1 detik suara kotor.
 
-**SOTA TTS Cepat v1.1** menyelesaikan seluruh alur tersebut langsung di dalam satu panel samping browser.
+**SOTA TTS Flow v1.1** menyelesaikan seluruh alur tersebut langsung di dalam satu panel samping browser.
 
 ---
 
@@ -64,12 +61,14 @@ Dirancang ringan tanpa *framework* maupun *build step*—seluruh pemrosesan siny
 ### Struktur Proyek
 
 ```text
-sota-tts-cepat/
-├── manifest.json     # Konfigurasi Manifest V3 & izin Side Panel
+SOTA-TTS-FLOW/
+├── manifest.json     # Konfigurasi Manifest V3, ikon, & izin Side Panel
+├── icon.png          # Logo ekstensi SOTA TTS Flow
 ├── background.js     # Service worker pembuka Side Panel saat ikon diklik
 ├── sidepanel.html    # Antarmuka panel samping (Naskah, TTS, Bedah Glitch, Batch)
 ├── sidepanel.css     # Tema gelap ringkas khusus panel samping
-└── sidepanel.js      # Logika multi-key API, riset Wiki/News, DSP audio, & WAV encoder
+├── sidepanel.js      # Logika multi-key API, riset Wiki/News, DSP audio, & WAV encoder
+└── README.md         # Dokumentasi proyek
 ```
 
 ---
@@ -78,12 +77,12 @@ sota-tts-cepat/
 
 1. Unduh atau clone repositori ini:
    ```bash
-   git clone [https://github.com/](https://github.com/)<username-kamu>/sota-tts-cepat.git
+   git clone https://github.com/afifproblog/SOTA-TTS-VOICE-OVER-AI-API-GEMINI-.git
    ```
 2. Buka browser berbasis Chromium (**Chrome / Edge / Brave**), lalu akses `chrome://extensions`.
 3. Aktifkan **Developer mode** di pojok kanan atas.
-4. Klik **Load unpacked**, lalu pilih folder `sota-tts-cepat`.
-5. Klik ikon ekstensi **SOTA TTS Cepat** di toolbar untuk membuka Side Panel.
+4. Klik **Load unpacked**, lalu pilih folder hasil clone/ekstrak.
+5. Klik ikon ekstensi **SOTA TTS Flow** di toolbar untuk membuka Side Panel.
 
 ---
 
@@ -110,7 +109,7 @@ sota-tts-cepat/
 
 Dibangun sebagai alat bantu produksi harian untuk konten edukasi & visual dokumenter di YouTube.
 
-* **YouTube:** [@shouttashort](https://youtube.com/@shouttashort) 
+* **YouTube:** [@shouttashort](https://youtube.com/@shouttashort)
 * **Threads:** [@afifnugraha12](https://threads.net/@afifnugraha12)
 
 ---

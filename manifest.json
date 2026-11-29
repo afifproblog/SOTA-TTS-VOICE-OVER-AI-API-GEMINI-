@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "SOTA TTS Cepat",
+  "name": "SOTA TTS Flow",
   "version": "1.1.0",
-  "description": "Tulis/edit naskah pendek-panjang, buat suara (TTS) Gemini multi-batch, potong glitch per batch & tengah audio, lalu unduh WAV.",
+  "description": "Tulis/edit naskah pendek-panjang (1-20 menit), buat suara (TTS) Gemini multi-batch, potong glitch per batch & tengah audio, lalu unduh WAV.",
   "minimum_chrome_version": "114",
   "permissions": [
     "storage",
@@ -26,7 +26,7 @@
     "default_path": "sidepanel.html"
   },
   "action": {
-    "default_title": "SOTA TTS Cepat",
+    "default_title": "SOTA TTS Flow",
     "default_icon": {
       "16": "icon.png",
       "48": "icon.png",
