@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <title>SOTA TTS Cepat</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <div class="top-brand-bar">
+    <div class="brand-title">
+      <span class="brand-logo">TTS</span>
+      <span>SOTA TTS Cepat</span>
+    </div>
+    <button id="btnToggleApiDrawer" class="btn-chip" title="Pengaturan API Key">🔑 API Key</button>
+  </div>
+
+  <!-- KOTAK API KEY (MULTI-KEY AUTO-ROTATE SAAT KENA LIMIT) -->
+  <div id="apiDrawer" class="card" style="display:flex; margin-bottom:8px; border-color:#10b981;">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <label style="margin:0; color:#6ee7b7;">🔑 Gemini API Key (3.5 Flash Lite & 3.8 Flash TTS)</label>
+      <span id="badgeApiStatus" style="font-size:10px; font-weight:700; color:#93c5fd;">Belum Diisi</span>
+    </div>
+    <div class="row">
+      <input type="password" id="inputApiKey" placeholder="Tempel 1 atau beberapa API Key (pisahkan dengan koma)...">
+      <button id="btnToggleKey" class="btn-secondary" style="flex:0 0 auto;" title="Tampilkan/Sembunyikan API Key">👁️</button>
+    </div>
+    <small style="color:#94a3b8; font-size:9.5px;">Tips Anti-Limit: tempel beberapa API Key sekaligus (pisahkan dengan koma <b>,</b>) agar otomatis pindah ke Key berikutnya saat kuota penuh.</small>
+  </div>
+
+  <div id="statusLog" class="status-box">Siap! Ketik judul, tulis atau edit naskah, lalu buat suara.</div>
+
+  <div class="card">
+    <h3>Judul video</h3>
+    <input type="text" id="inputJudul" placeholder="Contoh: Kisah Nikola Tesla Ilmuwan Listrik yang Terlupakan">
+    <input type="hidden" id="inputTokoh" value="">
+
+    <label>Tema judul (100 ide dari ebook)</label>
+    <select id="selectTemaIde">
+      <option value="all">✨ Semua tema (acak dari 100 judul)</option>
+      <option value="sejarah">🔥 Sejarah penemuan (10 judul)</option>
+      <option value="bagaimana_jika">🤔 Bagaimana jika (10 judul)</option>
+      <option value="zaman_dulu">🏛️ Hidup di zaman dulu (10 judul)</option>
+      <option value="misteri">🕵️ Misteri belum terpecahkan (10 judul)</option>
+      <option value="ranking">🏆 Top / ranking (10 judul)</option>
+      <option value="cara_kerja">⚙️ Cara kerja (10 judul)</option>
+      <option value="fakta_aneh">🤯 Fakta aneh (10 judul)</option>
+      <option value="kronologi">⏳ Kronologi peristiwa (10 judul)</option>
+      <option value="nusantara">🏝️ Cerita rakyat Nusantara (10 judul)</option>
+      <option value="tokoh">👤 Kisah tokoh dunia (10 judul)</option>
+    </select>
+
+    <div id="ideaChipsContainer" class="chips-scroll"></div>
+
+    <div class="row">
+      <button id="btnIdeAcak" class="btn-secondary">🎲 Ide acak</button>
+      <button id="btnKembangkanJudul" class="btn-secondary" style="border-color:#10b981; color:#6ee7b7;">✨ Kembangkan judul</button>
+    </div>
+
+    <div id="rekomendasiJudulContainer" style="display:none; flex-direction:column; gap:4px;"></div>
+  </div>
+
+  <div class="card">
+    <h3>Naskah &amp; suara</h3>
+    <label>Format konten</label>
+    <select id="selectFormatKonten">
+      <option value="Sejarah penemuan">Sejarah penemuan — Asal-usul inovasi mengubah dunia</option>
+      <option value="Kisah tokoh">Kisah tokoh — Perjalanan hidup & titik balik tokoh besar</option>
+      <option value="Misteri belum terpecahkan">Misteri belum terpecahkan — Mengulas teka-teki & spekulasi</option>
+      <option value="Bagaimana jika">Bagaimana jika — Eksperimen pikiran & skenario ekstrem</option>
+      <option value="Hidup di zaman dulu">Hidup di zaman dulu — Sisi gelap & realita masa lampau</option>
+      <option value="Fakta aneh">Fakta aneh — Fenomena unik di luar nalar</option>
+      <option value="Top / ranking">Top / ranking — Daftar peringkat paling ekstrem</option>
+      <option value="Cara kerja">Cara kerja — Penjelasan mekanisme secara visual</option>
+      <option value="Kronologi peristiwa">Kronologi peristiwa — Detik-detik kejadian bersejarah</option>
+      <option value="Cerita rakyat Nusantara">Cerita rakyat Nusantara — Legenda & mitos lokal</option>
+    </select>
+
+    <div class="grid-3">
+      <div>
+        <label>Gaya narasi</label>
+        <select id="selectGayaNarasi">
+          <option value="Dokumenter serius">Dokumenter serius</option>
+          <option value="Santai ngobrol">Santai ngobrol</option>
+          <option value="Misteri menegangkan">Misteri menegangkan</option>
+          <option value="Fakta cepat">Fakta cepat</option>
+        </select>
+      </div>
+      <div>
+        <label>Durasi</label>
+        <select id="selectDurasi">
+          <option value="1" selected>1 menit (Shorts)</option>
+          <option value="2">± 2 menit</option>
+          <option value="3">± 3 menit</option>
+        </select>
+      </div>
+      <div>
+        <label>Bahasa</label>
+        <select id="selectBahasa">
+          <option value="Indonesia" selected>Indonesia</option>
+          <option value="English">English</option>
+        </select>
+      </div>
+    </div>
+
+    <div id="estimasiNaskahInfo" style="font-size:11px; color:#94a3b8;">± 100 kata • 10 kalimat</div>
+
+    <div id="sotaResearchSourceBar" style="background:#08120e; border:1px solid #1b352a; border-radius:8px; padding:7px 8px; margin:2px 0; display:flex; flex-direction:column; gap:5px;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong style="color:#6ee7b7; font-size:10.5px;">🌐 Sumber Riset Konten:</strong>
+        <span id="badgeSourceInfo" style="font-size:9.5px; color:#94a3b8;">Klik bebas untuk ganti mode</span>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+        <button type="button" class="btn-secondary sota-source-mode-btn active" data-mode="gemini_only" style="padding:5px 6px; font-size:10.5px; background:#10b981; color:#022c22; border-color:#10b981; font-weight:800;">🤖 Murni Gemini AI</button>
+        <button type="button" class="btn-secondary sota-source-mode-btn" data-mode="wiki_news" style="padding:5px 6px; font-size:10.5px;">🌐 Wiki + Google News</button>
+        <button type="button" class="btn-secondary sota-source-mode-btn" data-mode="wiki_only" style="padding:5px 6px; font-size:10.5px;">📚 Wikipedia Saja</button>
+        <button type="button" class="btn-secondary sota-source-mode-btn" data-mode="news_only" style="padding:5px 6px; font-size:10.5px;">📰 Google News RSS</button>
+      </div>
+      <div id="boxExternalContextPreview" style="display:none; font-size:10px; color:#cbd5e1; background:#050b08; border:1px solid #1b352a; border-radius:5px; padding:5px 6px; max-height:85px; overflow-y:auto; white-space:pre-wrap;"></div>
+    </div>
+
+    <button id="btnTulisNaskah" class="btn-primary">✍️ Tulis naskah dari judul</button>
+
+    <label>Naskah (1 baris = 1 kalimat/frasa; bebas diedit)</label>
+    <textarea id="inputNaskah" rows="10" placeholder="Naskah akan muncul di sini, atau tempel naskahmu sendiri..."></textarea>
+    <div id="infoDurasi" style="font-size:11px; color:#94a3b8;">📏 Naskah kosong.</div>
+
+    <div style="background:#08120e; border:1px solid #1b352a; border-radius:8px; padding:8px; display:flex; flex-direction:column; gap:6px;">
+      <strong style="color:#6ee7b7; font-size:11px;">🎙️ Pengaturan Suara</strong>
+      <div class="grid-2">
+        <div>
+          <label>Karakter suara</label>
+          <select id="selectVoiceName">
+            <optgroup label="Favorit & Tutor (AI Studio)">
+              <option value="Fola" selected>Fola (Default Natural)</option>
+              <option value="Bodi">Bodi (Tutor • Low Pitch, Quiet)</option>
+              <option value="Lumi">Lumi (Tutor • Low Pitch, Warm)</option>
+              <option value="Sola">Sola (Tutor • High Pitch, Gentle)</option>
+            </optgroup>
+            <optgroup label="Commercial & Storyteller">
+              <option value="Koda">Koda (Commercial • Medium-Low)</option>
+              <option value="Nika">Nika (Commercial • Medium, Warm)</option>
+              <option value="Tavi">Tavi (Commercial • Medium-High)</option>
+              <option value="Kira">Kira (Instructional • Confident)</option>
+              <option value="Enzo">Enzo (Storyteller • Narator)</option>
+            </optgroup>
+            <optgroup label="Suara Studio Klasik">
+              <option value="Charon">Charon (Dokumenter Berat)</option>
+              <option value="Puck">Puck (Pria Bertenaga)</option>
+              <option value="Kore">Kore (Wanita Jernih)</option>
+              <option value="Fenrir">Fenrir (Pria Misterius)</option>
+              <option value="Aoede">Aoede (Wanita Storyteller)</option>
+            </optgroup>
+          </select>
+        </div>
+        <div>
+          <label>Custom voice (opsional)</label>
+          <input type="text" id="inputCustomVoice" placeholder="Nama voice lain...">
+        </div>
+      </div>
+
+      <label style="margin:0;">Preset gaya (memilih voice yang cocok)</label>
+      <select id="selectStyleSuara">
+        <option value="standar" selected>Standar (tanpa instruksi)</option>
+        <option value="dokumenter_berat">🎬 Dokumenter berat</option>
+        <option value="santai">😎 Santai ngobrol (storytime)</option>
+        <option value="misteri">🕯️ Misteri berbisik</option>
+        <option value="hype">⚡ Hype fakta cepat</option>
+        <option value="tenang">🌙 Tenang &amp; lembut</option>
+      </select>
+      <textarea id="inputStyleTTS" rows="2" readonly style="min-height:40px; font-size:10.5px; color:#94a3b8;"></textarea>
+      <small style="color:#94a3b8; font-size:9.5px;">Preset hanya memilih voice di atas. <b>Tidak ada teks style yang dikirim ke TTS</b> (model akan membacakannya). Kotak abu-abu berisi deskripsi gaya untuk disalin manual ke kolom style di Google AI Studio.</small>
+
+      <label style="margin:0;">Kamus pelafalan (satu per baris: asli = ucapan)</label>
+      <textarea id="inputKamus" rows="4" style="min-height:70px; font-size:11px;"># Hanya memengaruhi suara. naskah.txt tetap teks asli.
+km = kilometer
+kg = kilogram
+°C = derajat Celsius
+vs = versus
+dll = dan lain-lain</textarea>
+      <label style="display:flex; gap:6px; align-items:center; margin:0;"><input type="checkbox" id="chkAngkaTerbilang" checked style="width:auto;"> Ubah angka jadi kata otomatis (1856 → seribu delapan ratus lima puluh enam)</label>
+
+      <div class="row">
+        <button id="btnSalinStyle" class="btn-secondary">📋 Salin style</button>
+        <button id="btnSalinNaskah" class="btn-secondary">📋 Salin naskah</button>
+      </div>
+      <button id="btnBukaAIStudio" class="btn-secondary" style="border-color:#10b981; color:#6ee7b7;">🎙️ Buka Google AI Studio — Generate speech (manual)</button>
+    </div>
+
+    <button id="btnBuatSuaraLangsung" class="btn-primary">⚡ Buat Suara VO Instan</button>
+
+  </div>
+
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <h3>Audio bersih</h3>
+      <button id="btnPotongJeda" class="btn-secondary">✂️ Potong jeda</button>
+    </div>
+
+    <div class="grid-2">
+      <div>
+        <label>Kepekaan diam (dB)</label>
+        <input type="text" id="inputThresholdDb" value="-38">
+      </div>
+      <div>
+        <label>Jeda dibiarkan sampai (dtk)</label>
+        <input type="text" id="inputMinSilence" value="0.30">
+      </div>
+    </div>
+
+    <div style="background:#08120e; border:1px solid #1b352a; border-radius:8px; padding:8px; margin:4px 0; display:flex; flex-direction:column; gap:6px;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong style="color:#6ee7b7; font-size:11px;">⏱️ Potong Manual Audio (Milidetik / ms) — Basmi Glitch Mandiri:</strong>
+        <button id="btnResetTrimMs" class="btn-chip" style="font-size:10px; padding:2px 6px;">Reset 0ms</button>
+      </div>
+      <div class="grid-2">
+        <div>
+          <label>Potong Awal Audio (ms)</label>
+          <input type="number" id="inputTrimStartMs" value="0" min="0" step="50" placeholder="0">
+        </div>
+        <div>
+          <label>Potong Ekor Akhir / Glitch (ms)</label>
+          <input type="number" id="inputTrimEndMs" value="0" min="0" step="50" placeholder="Contoh: 250">
+        </div>
+      </div>
+      <div class="row">
+        <button id="btnQuickTrim150" class="btn-secondary" style="font-size:10.5px; padding:4px;" title="Tambah 150ms potongan ekor">+150ms Ekor</button>
+        <button id="btnQuickTrim300" class="btn-secondary" style="font-size:10.5px; padding:4px;" title="Tambah 300ms potongan ekor">+300ms Ekor</button>
+        <button id="btnApplyTrimMs" class="btn-primary" style="font-size:11px; padding:5px 8px;">✂️ Potong Milidetik Sekarang</button>
+      </div>
+    </div>
+
+    <div id="boxHasilAudio" class="audio-result">
+      <div class="stats-grid-3">
+        <div class="stat-box"><strong id="statAsli">0:00</strong><br><small>durasi asli</small></div>
+        <div class="stat-box"><strong id="statBersih">0:00</strong><br><small>setelah dipotong</small></div>
+        <div class="stat-box"><strong id="statHemat">-0.0 dtk</strong><br><small>total dipotong</small></div>
+      </div>
+      <audio id="audioPreview" controls style="width:100%; height:34px;"></audio>
+      <div id="infoHasilAudio" style="font-size:10.5px; color:#94a3b8;"></div>
+      <div class="row">
+        <button id="btnUnduhWavTrim" class="btn-primary">⬇️ Unduh WAV (hasil potong)</button>
+        <button id="btnUnduhWavAsli" class="btn-secondary">⬇️ WAV asli</button>
+      </div>
+      <div class="row">
+        <button id="btnUnduhNaskah" class="btn-secondary">⬇️ Naskah .txt</button>
+        <button id="btnUnduhPaket" class="btn-secondary" style="border-color:#10b981; color:#6ee7b7;">📦 WAV + naskah</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

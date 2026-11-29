@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "SOTA TTS Cepat",
+  "version": "1.0.0",
+  "description": "Tulis/edit naskah, saran judul, lalu buat suara (TTS) Gemini dengan cepat dan unduh WAV.",
+  "minimum_chrome_version": "114",
+  "permissions": ["storage", "sidePanel", "clipboardWrite"],
+  "host_permissions": [
+    "https://generativelanguage.googleapis.com/*",
+    "https://*.wikipedia.org/*",
+    "https://news.google.com/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "action": { "default_title": "SOTA TTS Cepat" }
+}
