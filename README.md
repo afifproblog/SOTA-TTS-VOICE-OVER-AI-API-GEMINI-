@@ -106,7 +106,7 @@ sota-tts-cepat/
 
 ---
 
-## 🎬 Dibuat Oleh
+## 🎬 Design by
 
 Dibangun sebagai alat bantu produksi harian untuk konten edukasi & visual dokumenter di YouTube.
 
