@@ -17,7 +17,7 @@ Produksi VO panjang (5–20 menit) menggunakan TTS AI sering mentok di empat mas
 3. **Napas AI habis & muncul *glitch static/crackle*** di ujung batch—yang ketika digabung langsung berubah menjadi *glitch* di tengah audio.
 4. **Harus mengulang dari nol** saat hanya 1 segmen yang rusak atau perlu membuka DAW terpisah hanya untuk memotong 1 detik suara kotor.
 
-**SOTA TTS Flow v1.1** menyelesaikan seluruh alur tersebut langsung di dalam satu panel samping browser.
+**SOTA TTS Flow v1.2** menyelesaikan seluruh alur tersebut langsung di dalam satu panel samping browser.
 
 ---
 
