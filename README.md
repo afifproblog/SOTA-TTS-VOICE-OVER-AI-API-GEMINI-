@@ -1,4 +1,4 @@
-# 🎙️ SOTA TTS Flow (v1.1 — Long-Script Edition)
+# 🎙️ SOTA TTS Flow (v1.2 — Long-Script Edition)
 
 ![Manifest V3](https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-10b981?style=for-the-badge&logo=googlechrome&logoColor=white)
 ![Vanilla JS](https://img.shields.io/badge/JavaScript-Vanilla%20ES6%2B-f59e0b?style=for-the-badge&logo=javascript&logoColor=black)
