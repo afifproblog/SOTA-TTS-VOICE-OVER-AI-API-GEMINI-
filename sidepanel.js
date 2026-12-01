@@ -1,19 +1,21 @@
-// sidepanel.js - SOTA TTS Cepat v1.1 (Long-Script + Per-Batch Trim/Retry + Mid-Audio Glitch Cutter)
-// Model AI TIDAK diubah: teks = gemini-3.5-flash-lite, suara = gemini-3.8-flash-tts.
+// sidepanel.js - SOTA TTS Cepat v1.2 (Gemini + ElevenLabs Voice & Style + Long-Script + Per-Batch Trim/Retry + Mid-Audio Glitch Cutter)
+// Model AI Gemini TIDAK diubah: teks = gemini-3.5-flash-lite, suara = gemini-3.8-flash-tts.
 const state = {
   researchSourceMode: 'gemini_only', // 'gemini_only' | 'wiki_news' | 'wiki_only' | 'news_only'
   activeApiKeyIndex: 0,
+  activeElApiKeyIndex: 0,
   barisNaskahAsli: [],
   kalibrasi: {},
   batches: [],         // [{ index, startSentenceIdx, endSentenceIdx, sentences, text, rawSamples, trimmedSamples, trimStartMs, trimEndMs, previewUrl }]
-  middleCuts: [],      // [{ startSec, endSec }] berurutan terhadap audio master sebelum middleCut (di-apply berurutan seperti undo stack)
+  middleCuts: [],      // [{ startSec, endSec }]
   sampleRate: 24000,
   voiceTerakhir: 'Fola',
   rawSamples: null,
   baseSilenceTrimmedSamples: null,
   rawAudioOriginalDuration: 0,
   trimmedAudioBlob: null,
-  trimmedAudioDuration: 0
+  trimmedAudioDuration: 0,
+  elVoicesLoaded: false
 };
 
 const EBOOK_IDEAS = {
@@ -139,6 +141,15 @@ const EBOOK_IDEAS = {
   ]
 };
 
+const ELEVENLABS_STYLE_PRESETS = {
+  standar:          { stability: 0.50, similarity: 0.75, style: 0.00, boost: true },
+  dokumenter_berat: { stability: 0.68, similarity: 0.80, style: 0.25, boost: true },
+  santai:           { stability: 0.40, similarity: 0.75, style: 0.35, boost: true },
+  misteri:          { stability: 0.32, similarity: 0.80, style: 0.60, boost: true },
+  hype:             { stability: 0.30, similarity: 0.75, style: 0.50, boost: true },
+  tenang:           { stability: 0.78, similarity: 0.75, style: 0.10, boost: false }
+};
+
 const setLog = (msg) => {
   const el = document.getElementById('statusLog');
   if (el) el.textContent = msg;
@@ -152,55 +163,269 @@ document.getElementById('btnToggleKey').addEventListener('click', () => {
   const inp = document.getElementById('inputApiKey');
   inp.type = inp.type === 'password' ? 'text' : 'password';
 });
+document.getElementById('btnToggleElKey')?.addEventListener('click', () => {
+  const inp = document.getElementById('inputElApiKey');
+  if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
+});
 
-// ==================== MANAJEMEN MULTI-API KEY (ROTASI OTOMATIS SAAT KENA LIMIT) ====================
+// ==================== MANAJEMEN 2 KOLOM API KEY (KOLOM 1: GEMINI | KOLOM 2: ELEVENLABS) ====================
 function ambilDaftarApiKeyValid() {
   const raw = (document.getElementById('inputApiKey')?.value || '').trim();
   if (!raw) return [];
   return raw
     .split(/[\s,;|\n]+/)
     .map((k) => k.trim())
-    .filter((k) => k.length >= 20);
+    .filter((k) => k.length >= 20 && !/^sk_/i.test(k));
+}
+
+function ambilDaftarElevenLabsKeyValid() {
+  const raw = (document.getElementById('inputElApiKey')?.value || '').trim();
+  if (!raw) return [];
+  return raw
+    .split(/[\s,;|\n]+/)
+    .map((k) => k.trim())
+    .filter((k) => k.length >= 16 && !/^AIza/i.test(k));
+}
+
+function ambilElevenLabsApiKey() {
+  const keys = ambilDaftarElevenLabsKeyValid();
+  if (keys.length === 0) return '';
+  return keys[state.activeElApiKeyIndex % keys.length];
 }
 
 function updateApiBadge() {
+  const rawGem = (document.getElementById('inputApiKey')?.value || '').trim();
   const keys = ambilDaftarApiKeyValid();
   const badge = document.getElementById('badgeApiStatus');
-  if (!badge) return;
-  if (keys.length > 1) {
-    const activeIdx = (state.activeApiKeyIndex % keys.length) + 1;
-    badge.textContent = `✓ ${keys.length} API Key Siap (Aktif: #${activeIdx})`;
-    badge.style.color = '#34d399';
-  } else if (keys.length === 1) {
-    badge.textContent = '✓ Gemini API Aktif';
-    badge.style.color = '#34d399';
-  } else {
-    badge.textContent = '⚠️ Masukkan Gemini API Key';
-    badge.style.color = '#fca5a5';
+  if (badge) {
+    if (rawGem && keys.length === 0 && /^sk_/i.test(rawGem)) {
+      badge.textContent = '⚠️ Ini Key ElevenLabs! Pindah ke Kolom 2';
+      badge.style.color = '#fbbf24';
+    } else if (keys.length > 1) {
+      const activeIdx = (state.activeApiKeyIndex % keys.length) + 1;
+      badge.textContent = `✓ ${keys.length} Key Siap (#${activeIdx})`;
+      badge.style.color = '#34d399';
+    } else if (keys.length === 1) {
+      badge.textContent = '✓ Gemini Key Aktif';
+      badge.style.color = '#34d399';
+    } else {
+      badge.textContent = 'Belum Diisi';
+      badge.style.color = '#94a3b8';
+    }
+  }
+
+  const rawEl = (document.getElementById('inputElApiKey')?.value || '').trim();
+  const elKeys = ambilDaftarElevenLabsKeyValid();
+  const elBadge = document.getElementById('badgeElApiStatus');
+  if (elBadge) {
+    if (rawEl && elKeys.length === 0 && /^AIza/i.test(rawEl)) {
+      elBadge.textContent = '⚠️ Ini Key Gemini! Pindah ke Kolom 1';
+      elBadge.style.color = '#fbbf24';
+    } else if (!state.elVoicesLoaded) {
+      if (elKeys.length > 1) {
+        const activeElIdx = (state.activeElApiKeyIndex % elKeys.length) + 1;
+        elBadge.textContent = `✓ ${elKeys.length} Key (#${activeElIdx})`;
+        elBadge.style.color = '#7dd3fc';
+      } else if (elKeys.length === 1) {
+        elBadge.textContent = '✓ Key Siap (Klik 🔄)';
+        elBadge.style.color = '#7dd3fc';
+      } else {
+        elBadge.textContent = 'Belum Diisi';
+        elBadge.style.color = '#94a3b8';
+      }
+    }
+  }
+}
+
+function sinkronkanUiEngineTts() {
+  const engine = document.getElementById('selectTtsEngine')?.value || 'gemini';
+  const isEl = engine === 'elevenlabs';
+
+  const boxGemini = document.getElementById('boxGeminiVoiceConfig');
+  const boxEl = document.getElementById('boxElevenLabsConfig');
+  if (boxGemini) boxGemini.style.display = isEl ? 'none' : 'block';
+  if (boxEl) boxEl.style.display = isEl ? 'flex' : 'none';
+
+  // Sorot kolom API Key yang sedang dipakai untuk Generate TTS
+  const colGem = document.getElementById('colApiGemini');
+  const colEl = document.getElementById('colApiElevenLabs');
+  const pillGem = document.getElementById('badgeGeminiActivePill');
+  const pillEl = document.getElementById('badgeElActivePill');
+
+  if (colGem) {
+    colGem.style.borderColor = isEl ? '#1b352a' : '#10b981';
+    colGem.style.opacity = isEl ? '0.72' : '1';
+  }
+  if (colEl) {
+    colEl.style.borderColor = isEl ? '#38bdf8' : '#1e3a5f';
+    colEl.style.opacity = isEl ? '1' : '0.72';
+  }
+  if (pillGem) pillGem.style.display = isEl ? 'none' : 'inline-block';
+  if (pillEl) pillEl.style.display = isEl ? 'inline-block' : 'none';
+
+  const btnGen = document.getElementById('btnBuatSuaraLangsung');
+  if (btnGen && !btnGen.disabled) {
+    btnGen.textContent = isEl
+      ? '⚡ Buat Suara VO Instan (ElevenLabs)'
+      : '⚡ Buat Suara VO Instan (Google Gemini)';
+  }
+}
+
+function terapkanPresetGayaElevenLabs(presetKey) {
+  const p = ELEVENLABS_STYLE_PRESETS[presetKey];
+  if (!p) return;
+  const s = document.getElementById('inputElStability');
+  const sim = document.getElementById('inputElSimilarity');
+  const st = document.getElementById('inputElStyle');
+  const bst = document.getElementById('chkElSpeakerBoost');
+  if (s) s.value = p.stability.toFixed(2);
+  if (sim) sim.value = p.similarity.toFixed(2);
+  if (st) st.value = p.style.toFixed(2);
+  if (bst) bst.checked = p.boost;
+}
+
+async function muatDaftarVoiceElevenLabs(silent = false) {
+  const apiKey = ambilElevenLabsApiKey();
+  const elBadge = document.getElementById('badgeElApiStatus');
+  if (!apiKey || apiKey.length < 16) {
+    if (!silent) setLog('⚠️ Masukkan ElevenLabs API Key terlebih dahulu!');
+    return;
+  }
+
+  const btn = document.getElementById('btnMuatElVoices');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳'; }
+  try {
+    const res = await fetch('https://api.elevenlabs.io/v1/voices', {
+      headers: { 'xi-api-key': apiKey }
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const msg = data?.detail?.message || data?.error?.message || `HTTP ${res.status}`;
+      throw new Error(msg);
+    }
+
+    const voices = Array.isArray(data?.voices) ? data.voices : [];
+    const sel = document.getElementById('selectElVoice');
+    if (sel && voices.length > 0) {
+      const prevVal = sel.value;
+      sel.innerHTML = '';
+
+      const groups = { cloned: [], generated: [], professional: [], premade: [], other: [] };
+      voices.forEach((v) => {
+        const cat = (v.category || 'other').toLowerCase();
+        if (groups[cat]) groups[cat].push(v);
+        else groups.other.push(v);
+      });
+
+      const groupLabels = {
+        cloned: '🎙️ Cloned Voices (Suara Kamu)',
+        professional: '🌟 Professional Voice Clones',
+        generated: '✨ Voice Design / Library',
+        premade: '📦 Premade Voices (Bawaan)',
+        other: '🎵 Lainnya'
+      };
+
+      Object.keys(groupLabels).forEach((cat) => {
+        if (groups[cat].length === 0) return;
+        const optgroup = document.createElement('optgroup');
+        optgroup.label = groupLabels[cat];
+        groups[cat].forEach((v) => {
+          const opt = document.createElement('option');
+          opt.value = v.voice_id;
+          const accent = v.labels?.accent ? ` • ${v.labels.accent}` : '';
+          const desc = v.labels?.description ? ` (${v.labels.description})` : '';
+          opt.textContent = `${v.name}${accent}${desc}`;
+          optgroup.appendChild(opt);
+        });
+        sel.appendChild(optgroup);
+      });
+
+      if (prevVal && Array.from(sel.options).some((o) => o.value === prevVal)) {
+        sel.value = prevVal;
+      }
+    }
+
+    state.elVoicesLoaded = true;
+    if (elBadge) {
+      elBadge.textContent = `✓ ElevenLabs Aktif (${voices.length} Voice)`;
+      elBadge.style.color = '#34d399';
+    }
+    if (!silent) setLog(`✓ Berhasil memuat ${voices.length} voice dari akun ElevenLabs kamu!`);
+  } catch (err) {
+    state.elVoicesLoaded = false;
+    if (elBadge) {
+      elBadge.textContent = '⚠️ Key Invalid / Gagal';
+      elBadge.style.color = '#fca5a5';
+    }
+    if (!silent) setLog('⚠️ Gagal memuat voice ElevenLabs: ' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🔄 Voice'; }
   }
 }
 
 chrome.storage?.local.get(
-  ['geminiApiKey', 'savedJudul', 'savedNaskah', 'savedVoice', 'savedResearchMode', 'savedChunkSize', 'savedBatchGap'],
+  [
+    'geminiApiKey', 'elevenLabsApiKey', 'savedTtsEngine',
+    'savedElVoice', 'savedElModel', 'savedElStylePreset',
+    'savedElStability', 'savedElSimilarity', 'savedElStyle', 'savedElSpeakerBoost',
+    'savedJudul', 'savedNaskah', 'savedVoice', 'savedResearchMode', 'savedChunkSize', 'savedBatchGap'
+  ],
   (res) => {
     if (res.geminiApiKey) document.getElementById('inputApiKey').value = res.geminiApiKey;
+    if (res.elevenLabsApiKey && document.getElementById('inputElApiKey')) {
+      document.getElementById('inputElApiKey').value = res.elevenLabsApiKey;
+    }
+    if (res.savedTtsEngine && document.getElementById('selectTtsEngine')) {
+      document.getElementById('selectTtsEngine').value = res.savedTtsEngine;
+    }
+    if (res.savedElModel && document.getElementById('selectElModel')) {
+      document.getElementById('selectElModel').value = res.savedElModel;
+    }
+    if (res.savedElStylePreset && document.getElementById('selectElStylePreset')) {
+      document.getElementById('selectElStylePreset').value = res.savedElStylePreset;
+    }
+    if (res.savedElStability !== undefined && document.getElementById('inputElStability')) {
+      document.getElementById('inputElStability').value = res.savedElStability;
+    }
+    if (res.savedElSimilarity !== undefined && document.getElementById('inputElSimilarity')) {
+      document.getElementById('inputElSimilarity').value = res.savedElSimilarity;
+    }
+    if (res.savedElStyle !== undefined && document.getElementById('inputElStyle')) {
+      document.getElementById('inputElStyle').value = res.savedElStyle;
+    }
+    if (typeof res.savedElSpeakerBoost === 'boolean' && document.getElementById('chkElSpeakerBoost')) {
+      document.getElementById('chkElSpeakerBoost').checked = res.savedElSpeakerBoost;
+    }
+
     if (res.savedJudul) document.getElementById('inputJudul').value = res.savedJudul;
     if (res.savedNaskah) document.getElementById('inputNaskah').value = res.savedNaskah;
     if (res.savedVoice && document.getElementById('selectVoiceName')) {
       document.getElementById('selectVoiceName').value = res.savedVoice;
     }
-    if (res.savedResearchMode) {
-      state.researchSourceMode = res.savedResearchMode;
-    }
+    if (res.savedResearchMode) state.researchSourceMode = res.savedResearchMode;
     if (res.savedChunkSize && document.getElementById('inputChunkSize')) {
       document.getElementById('inputChunkSize').value = res.savedChunkSize;
     }
     if (res.savedBatchGap && document.getElementById('inputBatchGap')) {
       document.getElementById('inputBatchGap').value = res.savedBatchGap;
     }
+
     sinkronkanTombolModeRisetUI();
+    sinkronkanUiEngineTts();
     updateApiBadge();
     hitungEstimasi();
+
+    if (res.elevenLabsApiKey && res.elevenLabsApiKey.length >= 16) {
+      muatDaftarVoiceElevenLabs(true).then(() => {
+        if (res.savedElVoice && document.getElementById('selectElVoice')) {
+          const sel = document.getElementById('selectElVoice');
+          if (Array.from(sel.options).some((o) => o.value === res.savedElVoice)) {
+            sel.value = res.savedElVoice;
+          }
+        }
+        hitungEstimasi();
+      });
+    }
   }
 );
 
@@ -209,6 +434,67 @@ document.getElementById('inputApiKey').addEventListener('input', (e) => {
   chrome.storage?.local.set({ geminiApiKey: e.target.value.trim() });
   updateApiBadge();
 });
+
+let elKeyTimer = null;
+document.getElementById('inputElApiKey')?.addEventListener('input', (e) => {
+  const val = e.target.value.trim();
+  state.activeElApiKeyIndex = 0;
+  state.elVoicesLoaded = false;
+  chrome.storage?.local.set({ elevenLabsApiKey: val });
+  updateApiBadge();
+  clearTimeout(elKeyTimer);
+  if (val.length >= 20) {
+    elKeyTimer = setTimeout(() => muatDaftarVoiceElevenLabs(true), 600);
+  }
+});
+
+document.getElementById('btnMuatElVoices')?.addEventListener('click', () => muatDaftarVoiceElevenLabs(false));
+
+document.getElementById('selectTtsEngine')?.addEventListener('change', (e) => {
+  chrome.storage?.local.set({ savedTtsEngine: e.target.value });
+  sinkronkanUiEngineTts();
+  hitungEstimasi();
+  setLog(e.target.value === 'elevenlabs'
+    ? '🎙️ Engine Voice Over aktif: ElevenLabs TTS'
+    : '🤖 Engine Voice Over aktif: Google Gemini 3.8 Flash TTS');
+});
+
+document.getElementById('selectElVoice')?.addEventListener('change', (e) => {
+  chrome.storage?.local.set({ savedElVoice: e.target.value });
+  hitungEstimasi();
+});
+
+document.getElementById('selectElModel')?.addEventListener('change', (e) => {
+  chrome.storage?.local.set({ savedElModel: e.target.value });
+});
+
+document.getElementById('selectElStylePreset')?.addEventListener('change', (e) => {
+  const preset = e.target.value;
+  if (preset !== 'custom') terapkanPresetGayaElevenLabs(preset);
+  simpanPengaturanElevenLabs();
+});
+
+['inputElStability', 'inputElSimilarity', 'inputElStyle'].forEach((id) => {
+  document.getElementById(id)?.addEventListener('input', () => {
+    const selPreset = document.getElementById('selectElStylePreset');
+    if (selPreset) selPreset.value = 'custom';
+    simpanPengaturanElevenLabs();
+  });
+});
+
+document.getElementById('chkElSpeakerBoost')?.addEventListener('change', () => {
+  simpanPengaturanElevenLabs();
+});
+
+function simpanPengaturanElevenLabs() {
+  chrome.storage?.local.set({
+    savedElStylePreset: document.getElementById('selectElStylePreset')?.value || 'standar',
+    savedElStability: document.getElementById('inputElStability')?.value || '0.50',
+    savedElSimilarity: document.getElementById('inputElSimilarity')?.value || '0.75',
+    savedElStyle: document.getElementById('inputElStyle')?.value || '0.00',
+    savedElSpeakerBoost: document.getElementById('chkElSpeakerBoost')?.checked !== false
+  });
+}
 
 document.getElementById('inputNaskah')?.addEventListener('input', (e) => {
   chrome.storage?.local.set({ savedNaskah: e.target.value });
@@ -415,7 +701,7 @@ function hitungJumlahKalimatTarget(menit) {
   if (menit <= 1) return 10;
   if (menit === 2) return 20;
   if (menit === 3) return 30;
-  return menit * 11; // ~110 kata/menit padat
+  return menit * 11;
 }
 
 document.getElementById('selectDurasi')?.addEventListener('change', (e) => {
@@ -575,7 +861,6 @@ function bersihkanSpikeGlitchAudio(inputSamples, sampleRate = 24000, isBatchChun
 
   const out = new Float32Array(inputSamples);
 
-  // 1. Hapus jarum 1-sampel ekstrem di 1,5 detik terakhir
   const tailSampleStart = Math.max(2, n - Math.floor(sampleRate * 1.5));
   for (let i = tailSampleStart; i < n - 2; i++) {
     const prev = out[i - 1];
@@ -590,7 +875,6 @@ function bersihkanSpikeGlitchAudio(inputSamples, sampleRate = 24000, isBatchChun
     }
   }
 
-  // 2. Analisis per frame 10ms (RMS, Peak, MaxSlew, Zero-Crossing Rate)
   const frameLen = Math.max(48, Math.floor(sampleRate * 0.01));
   const numFrames = Math.ceil(n / frameLen);
   const frameRms = new Float32Array(numFrames);
@@ -661,9 +945,6 @@ function bersihkanSpikeGlitchAudio(inputSamples, sampleRate = 24000, isBatchChun
 
   if (islands.length < 2) return out;
 
-  // Pindai 1,5 detik terakhir (150 frame) untuk membasmi:
-  // (a) jarum listrik singkat, ATAU
-  // (b) semburan static/crackle ekor khas Gemini TTS (0.1s - 0.8s, slew ekstrem + peak keras)
   const lastActiveFrame = islands[islands.length - 1].endF;
   const tailWindowStart = Math.max(0, lastActiveFrame - 150);
 
@@ -683,7 +964,6 @@ function bersihkanSpikeGlitchAudio(inputSamples, sampleRate = 24000, isBatchChun
       totalClusterActiveFrames <= 14 &&
       tailCluster.every((isl) => isl.maxPeak >= 0.72 && isl.maxSlew >= 0.48);
 
-    // Semburan static/crackle khas akhir batch (contoh: bzzzt-krk 0.2-0.8 dtk setelah kalimat selesai)
     const isHarshStaticCrackle =
       gapBeforeCluster >= 8 &&
       totalClusterActiveFrames <= 85 &&
@@ -745,6 +1025,31 @@ function base64PcmToCleanFloat32(base64Pcm, sampleRate = 24000) {
   }
 
   return cleaned;
+}
+
+// Decode MP3 ElevenLabs dan resample ke 24000 Hz agar menyatu mulus dengan pipeline WAV
+async function mp3ArrayBufferToResampledFloat32(arrayBuffer, targetSampleRate = 24000) {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const decoded = await ctx.decodeAudioData(arrayBuffer);
+  await ctx.close();
+
+  const targetLen = Math.max(1, Math.ceil(decoded.duration * targetSampleRate));
+  const offline = new OfflineAudioContext(1, targetLen, targetSampleRate);
+  const src = offline.createBufferSource();
+  src.buffer = decoded;
+  src.connect(offline.destination);
+  src.start(0);
+
+  const rendered = await offline.startRendering();
+  const float32 = new Float32Array(rendered.getChannelData(0));
+
+  const microRamp = Math.min(Math.floor(targetSampleRate * 0.003), Math.floor(float32.length / 16));
+  for (let i = 0; i < microRamp; i++) {
+    const factor = 0.5 * (1 - Math.cos((Math.PI * i) / microRamp));
+    float32[i] *= factor;
+    float32[float32.length - 1 - i] *= factor;
+  }
+  return float32;
 }
 
 function cariZeroCrossingTerdekat(samples, targetIdx, radius = 48) {
@@ -926,7 +1231,6 @@ function potongSampelAudioManualMs(sourceSamples, sampleRate, trimStartMs = 0, t
   return finalOut;
 }
 
-// PEMOTONG BAGIAN TENGAH (ZERO-CROSSING + CROSSFADE 8MS HALUS ANTI-KREK)
 function hapusRentangTengahFloat32(sourceSamples, sampleRate, startSec, endSec) {
   const n = sourceSamples.length;
   const rawA = Math.max(0, Math.min(n - 1, Math.floor(startSec * sampleRate)));
@@ -1090,9 +1394,28 @@ function ambilBatchGapSec() {
   return isNaN(v) ? 0.35 : Math.max(0.05, Math.min(2.0, v));
 }
 
+function ambilInfoVoiceAktif() {
+  const engine = document.getElementById('selectTtsEngine')?.value || 'gemini';
+  if (engine === 'elevenlabs') {
+    const customId = document.getElementById('inputElCustomVoiceId')?.value.trim();
+    const sel = document.getElementById('selectElVoice');
+    const voiceId = customId || sel?.value || '21m00Tcm4TlvDq8ikWAM';
+    const voiceLabel = customId
+      ? `EL:${customId.slice(0, 8)}`
+      : (sel?.options[sel.selectedIndex]?.textContent.split('•')[0].trim() || 'ElevenLabs');
+    return { engine: 'elevenlabs', voiceId, voiceLabel };
+  }
+  const customVoice = document.getElementById('inputCustomVoice')?.value.trim();
+  const voiceName = customVoice || document.getElementById('selectVoiceName')?.value || 'Fola';
+  return { engine: 'gemini', voiceId: voiceName, voiceLabel: voiceName };
+}
+
 function kunciKalibrasi() {
-  const voice = document.getElementById('inputCustomVoice')?.value.trim() || document.getElementById('selectVoiceName')?.value || 'Fola';
-  return voice + '|' + (document.getElementById('selectStyleSuara')?.value || 'standar');
+  const info = ambilInfoVoiceAktif();
+  if (info.engine === 'elevenlabs') {
+    return `el|${info.voiceId}|${document.getElementById('selectElStylePreset')?.value || 'standar'}`;
+  }
+  return `${info.voiceId}|${document.getElementById('selectStyleSuara')?.value || 'standar'}`;
 }
 
 function hitungKataUcapan(baris) {
@@ -1170,7 +1493,7 @@ function terapkanPresetVoice() {
     hitungEstimasi();
   })
 );
-['inputKamus', 'inputNaskah', 'inputCustomVoice'].forEach((id) =>
+['inputKamus', 'inputNaskah', 'inputCustomVoice', 'inputElCustomVoiceId'].forEach((id) =>
   document.getElementById(id)?.addEventListener('input', () => {
     simpanPengaturan();
     hitungEstimasi();
@@ -1187,7 +1510,7 @@ chrome.storage?.local.get(['styleSuara', 'kamusPelafalan', 'angkaTerbilang', 'ka
 });
 setTimeout(() => { tampilkanStyleTerpilih(); hitungEstimasi(); }, 600);
 
-// ==================== PANGGILAN TTS UNTUK 1 BATCH (BISA DIPAKAI SAAT GENERATE & SAAT ULANG BATCH) ====================
+// ==================== PANGGILAN TTS UNTUK 1 BATCH (GEMINI & ELEVENLABS) ====================
 async function generateSatuBatchTts(text, selectedVoice, keys, sampleRate = 24000) {
   let lastError = '';
   const totalAttempts = Math.max(4, keys.length * 2);
@@ -1237,6 +1560,93 @@ async function generateSatuBatchTts(text, selectedVoice, keys, sampleRate = 2400
     }
   }
   throw new Error(`Gemini 3.8 Flash TTS gagal: ${lastError}`);
+}
+
+async function generateSatuBatchElevenLabs(text, voiceId, elKeys, sampleRate = 24000) {
+  const modelId = document.getElementById('selectElModel')?.value || 'eleven_multilingual_v2';
+  const clamp01 = (v, def) => {
+    const num = parseFloat(String(v).replace(',', '.'));
+    return isNaN(num) ? def : Math.max(0, Math.min(1, num));
+  };
+  const voiceSettings = {
+    stability: clamp01(document.getElementById('inputElStability')?.value, 0.50),
+    similarity_boost: clamp01(document.getElementById('inputElSimilarity')?.value, 0.75),
+    style: clamp01(document.getElementById('inputElStyle')?.value, 0.00),
+    use_speaker_boost: document.getElementById('chkElSpeakerBoost')?.checked !== false
+  };
+
+  const keys = Array.isArray(elKeys) ? elKeys : [elKeys];
+  let lastError = '';
+  const totalAttempts = Math.max(3, keys.length * 2);
+
+  for (let attempt = 0; attempt < totalAttempts; attempt++) {
+    const currentElKey = keys[state.activeElApiKeyIndex % keys.length];
+    try {
+      const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'xi-api-key': currentElKey,
+          'Content-Type': 'application/json',
+          'Accept': 'audio/mpeg'
+        },
+        body: JSON.stringify({
+          text: susunTeksTts(text),
+          model_id: modelId,
+          voice_settings: voiceSettings
+        })
+      });
+
+      if (res.ok) {
+        const arrBuf = await res.arrayBuffer();
+        return await mp3ArrayBufferToResampledFloat32(arrBuf, sampleRate);
+      }
+
+      let errMsg = `HTTP ${res.status}`;
+      try {
+        const errData = await res.json();
+        errMsg = errData?.detail?.message || errData?.detail || errData?.error?.message || errMsg;
+      } catch (_) {}
+      lastError = typeof errMsg === 'string' ? errMsg : JSON.stringify(errMsg);
+
+      const isElQuotaErr = res.status === 429 || res.status === 401 || /quota|credit|limit|exceeded/i.test(lastError);
+      if (isElQuotaErr && keys.length > 1) {
+        state.activeElApiKeyIndex = (state.activeElApiKeyIndex + 1) % keys.length;
+        updateApiBadge();
+        setLog(`🔄 Kuota ElevenLabs Key sebelumnya habis, pindah ke ElevenLabs Key #${state.activeElApiKeyIndex + 1}...`);
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
+
+      if (res.status === 429 || res.status >= 500) {
+        const jeda = (attempt + 1) * 2000;
+        setLog(`⚠️ ElevenLabs sibuk (${res.status}), coba ulang dalam ${jeda / 1000}s...`);
+        await new Promise((r) => setTimeout(r, jeda));
+        continue;
+      }
+      break;
+    } catch (e) {
+      lastError = e.message;
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+  throw new Error(`ElevenLabs TTS gagal: ${lastError}`);
+}
+
+async function generateSatuBatchSesuaiEngine(text, sampleRate = 24000) {
+  const info = ambilInfoVoiceAktif();
+  if (info.engine === 'elevenlabs') {
+    const elKeys = ambilDaftarElevenLabsKeyValid();
+    if (elKeys.length === 0) {
+      throw new Error('Kolom 2 (ElevenLabs API Key) belum diisi atau salah tempel Key Gemini!');
+    }
+    return await generateSatuBatchElevenLabs(text, info.voiceId, elKeys, sampleRate);
+  }
+  const keys = ambilDaftarApiKeyValid();
+  if (keys.length === 0) {
+    throw new Error('Kolom 1 (Gemini API Key) belum diisi atau salah tempel Key ElevenLabs!');
+  }
+  return await generateSatuBatchTts(text, info.voiceId, keys, sampleRate);
 }
 
 // ==================== HASIL AUDIO, MASTER STITCHER, PER-BATCH INSPECTOR & MIDDLE CUT ====================
@@ -1317,10 +1727,8 @@ function terapkanSemuaPotonganMasterUI(tampilkanLog = true) {
   const trimStartMs = Math.max(0, parseFloat(document.getElementById('inputTrimStartMs')?.value || '0') || 0);
   const trimEndMs = Math.max(0, parseFloat(document.getElementById('inputTrimEndMs')?.value || '0') || 0);
 
-  // 1. Terapkan potong awal & ekor global
   let hasil = potongSampelAudioManualMs(state.baseSilenceTrimmedSamples, sr, trimStartMs, trimEndMs, true);
 
-  // 2. Terapkan semua potongan bagian tengah (berurutan sesuai urutan aksi user)
   for (const cut of state.middleCuts) {
     hasil = hapusRentangTengahFloat32(hasil, sr, cut.startSec, cut.endSec);
   }
@@ -1354,7 +1762,6 @@ function terapkanSemuaPotonganMasterUI(tampilkanLog = true) {
   return true;
 }
 
-// Live timestamp dari player utama
 const mainPlayer = document.getElementById('audioPreview');
 mainPlayer?.addEventListener('timeupdate', () => {
   const lbl = document.getElementById('livePlayerTime');
@@ -1505,18 +1912,15 @@ function renderBatchInspector() {
     });
     item.querySelector('.btn-b-regen').addEventListener('click', async (ev) => {
       const btnRegen = ev.currentTarget;
-      const keys = ambilDaftarApiKeyValid();
-      if (keys.length === 0) return setLog('⚠️ Masukkan Gemini API Key terlebih dahulu!');
-      const customVoice = document.getElementById('inputCustomVoice')?.value.trim();
-      const selectedVoice = customVoice || document.getElementById('selectVoiceName')?.value || state.voiceTerakhir || 'Fola';
+      const vInfo = ambilInfoVoiceAktif();
       const th = parseFloat(String(document.getElementById('inputThresholdDb')?.value || '-38').replace(',', '.'));
       const ms = parseFloat(String(document.getElementById('inputMinSilence')?.value || '0.30').replace(',', '.'));
 
       btnRegen.disabled = true;
       btnRegen.textContent = '⏳';
       try {
-        setLog(`🔄 Membuat ulang khusus Batch #${idx + 1} (${selectedVoice})...`);
-        const freshRaw = await generateSatuBatchTts(b.text, selectedVoice, keys, sr);
+        setLog(`🔄 Membuat ulang khusus Batch #${idx + 1} (${vInfo.voiceLabel})...`);
+        const freshRaw = await generateSatuBatchSesuaiEngine(b.text, sr);
         const freshTrimmed = potongJedaFloat32(freshRaw, sr, th, ms);
         b.rawSamples = freshRaw;
         b.trimmedSamples = freshTrimmed.samples;
@@ -1536,7 +1940,7 @@ function renderBatchInspector() {
   });
 }
 
-// ==================== MUAT FILE WAV LOKAL (UNTUK POTONG GLITCH AUDIO LAMA) ====================
+// ==================== MUAT FILE WAV LOKAL ====================
 document.getElementById('btnMuatWavLokal')?.addEventListener('click', () => {
   document.getElementById('inputLoadWav')?.click();
 });
@@ -1639,16 +2043,20 @@ document.getElementById('btnUnduhSemuaBatch')?.addEventListener('click', () => {
   setLog(`🗂️ Mengunduh ${state.batches.length} file WAV batch terpisah (siap masuk timing.py)...`);
 });
 
-// ==================== BUAT SUARA VO INSTAN (MULTI-BATCH SIMPAN PER POTONGAN) ====================
+// ==================== BUAT SUARA VO INSTAN (GEMINI / ELEVENLABS) ====================
 document.getElementById('btnBuatSuaraLangsung').addEventListener('click', async () => {
   const naskah = document.getElementById('inputNaskah').value.trim();
   if (!naskah) return setLog('⚠️ Naskah masih kosong!');
 
-  const keys = ambilDaftarApiKeyValid();
-  if (keys.length === 0) return setLog('⚠️ Masukkan Gemini API Key terlebih dahulu!');
+  const vInfo = ambilInfoVoiceAktif();
+  if (vInfo.engine === 'elevenlabs') {
+    const elKeys = ambilDaftarElevenLabsKeyValid();
+    if (elKeys.length === 0) return setLog('⚠️ Isi Kolom 2 (ElevenLabs API Key) terlebih dahulu!');
+  } else {
+    const keys = ambilDaftarApiKeyValid();
+    if (keys.length === 0) return setLog('⚠️ Isi Kolom 1 (Gemini API Key) terlebih dahulu!');
+  }
 
-  const customVoice = document.getElementById('inputCustomVoice')?.value.trim();
-  const selectedVoice = customVoice || document.getElementById('selectVoiceName')?.value || 'Fola';
   const btn = document.getElementById('btnBuatSuaraLangsung');
   btn.disabled = true;
 
@@ -1674,23 +2082,24 @@ document.getElementById('btnBuatSuaraLangsung').addEventListener('click', async 
     const minSilenceSec = parseFloat(String(document.getElementById('inputMinSilence')?.value || '0.30').replace(',', '.')) || 0.30;
     const sampleRate = 24000;
 
-    // Bersihkan URL batch lama
     state.batches.forEach((b) => { if (b.previewUrl) URL.revokeObjectURL(b.previewUrl); });
     state.batches = [];
     state.middleCuts = [];
     state.sampleRate = sampleRate;
-    state.voiceTerakhir = selectedVoice;
+    state.voiceTerakhir = vInfo.voiceLabel;
     document.getElementById('inputTrimStartMs').value = '0';
     document.getElementById('inputTrimEndMs').value = '0';
+
+    const engineLabel = vInfo.engine === 'elevenlabs' ? 'ElevenLabs' : 'Gemini 3.8 Flash TTS';
 
     for (let c = 0; c < batchDefs.length; c++) {
       const bDef = batchDefs[c];
       btn.textContent = batchDefs.length > 1
-        ? `⏳ Suara Batch ${c + 1}/${batchDefs.length} (${selectedVoice})...`
-        : `⏳ Memproses Suara (${selectedVoice})...`;
-      setLog(`🎙️ Generate Batch ${c + 1}/${batchDefs.length} via Gemini 3.8 Flash TTS (${selectedVoice})...`);
+        ? `⏳ Suara Batch ${c + 1}/${batchDefs.length} (${vInfo.voiceLabel})...`
+        : `⏳ Memproses Suara (${vInfo.voiceLabel})...`;
+      setLog(`🎙️ Generate Batch ${c + 1}/${batchDefs.length} via ${engineLabel} (${vInfo.voiceLabel})...`);
 
-      const cleanFloat32 = await generateSatuBatchTts(bDef.text, selectedVoice, keys, sampleRate);
+      const cleanFloat32 = await generateSatuBatchSesuaiEngine(bDef.text, sampleRate);
       const trimmedBatch = potongJedaFloat32(cleanFloat32, sampleRate, thresholdDb, minSilenceSec);
 
       state.batches.push({
@@ -1702,17 +2111,16 @@ document.getElementById('btnBuatSuaraLangsung').addEventListener('click', async 
         previewUrl: null
       });
 
-      // Update progres langsung di UI setiap selesai 1 batch (jadi kalau batch 6 gagal, batch 1-5 sudah tersimpan!)
       rebuildMasterFromBatches(false);
     }
 
     kalibrasiDariHasil(state.trimmedAudioDuration, barisKalimat);
-    setLog(`✓ Selesai (${state.batches.length} batch, ${state.trimmedAudioDuration.toFixed(2)} dtk)! Cek ekor tiap batch di bawah atau potong tengah jika ada glitch.`);
+    setLog(`✓ Selesai (${state.batches.length} batch via ${engineLabel}, ${state.trimmedAudioDuration.toFixed(2)} dtk)!`);
   } catch (err) {
     setLog('⚠️ ' + err.message + (state.batches.length > 0 ? ` (${state.batches.length} batch awal sudah aman di bawah!)` : ''));
   } finally {
     btn.disabled = false;
-    btn.textContent = '⚡ Buat Suara VO Instan';
+    sinkronkanUiEngineTts();
   }
 });
 

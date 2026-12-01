@@ -9,22 +9,45 @@
   <div class="top-brand-bar">
     <div class="brand-title">
       <span class="brand-logo">TTS</span>
-      <span>SOTA TTS Flow <small style="color:#6ee7b7;font-weight:700;">v1.1 Long</small></span>
+      <span>SOTA TTS Flow <small style="color:#6ee7b7;font-weight:700;">v1.2 + ElevenLabs</small></span>
     </div>
     <button id="btnToggleApiDrawer" class="btn-chip" title="Pengaturan API Key">🔑 API Key</button>
   </div>
 
-  <!-- KOTAK API KEY (MULTI-KEY AUTO-ROTATE SAAT KENA LIMIT) -->
-  <div id="apiDrawer" class="card" style="display:flex; border-color:#10b981;">
-    <div style="display:flex; justify-content:space-between; align-items:center;">
-      <label style="margin:0; color:#6ee7b7;">🔑 Gemini API Key (3.5 Flash Lite &amp; 3.8 Flash TTS)</label>
-      <span id="badgeApiStatus" style="font-size:10px; font-weight:700; color:#93c5fd;">Belum Diisi</span>
+  <!-- KOTAK 2 KOLOM API KEY (KOLOM 1: GEMINI | KOLOM 2: ELEVENLABS) -->
+  <div id="apiDrawer" class="card" style="display:flex; border-color:#10b981; gap:6px;">
+    <div class="grid-2" style="gap:6px; align-items:stretch;">
+      <!-- KOLOM 1: KHUSUS GOOGLE GEMINI -->
+      <div id="colApiGemini" style="display:flex; flex-direction:column; gap:5px; padding:7px; border-radius:6px; background:#07140f; border:1.5px solid #10b981; min-width:0;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; flex-wrap:wrap;">
+          <label style="margin:0; color:#6ee7b7; font-size:10.5px;">🔑 1. Gemini Key</label>
+          <span id="badgeGeminiActivePill" style="font-size:8.5px; font-weight:800; padding:1px 5px; border-radius:99px; background:#10b981; color:#022c22;">AKTIF TTS</span>
+        </div>
+        <div class="row" style="gap:4px;">
+          <input type="password" id="inputApiKey" style="min-width:0; font-size:11px;" placeholder="AIza... (pisah koma)">
+          <button id="btnToggleKey" class="btn-secondary" style="flex:0 0 auto; padding:4px 6px;" title="Tampilkan/Sembunyikan Gemini Key">👁️</button>
+        </div>
+        <span id="badgeApiStatus" style="font-size:9.5px; font-weight:700; color:#93c5fd;">Belum Diisi</span>
+        <small style="color:#94a3b8; font-size:9px; line-height:1.25;">Khusus Naskah &amp; suara Google Gemini. Bisa tempel banyak key dipisah koma (<b>,</b>).</small>
+      </div>
+
+      <!-- KOLOM 2: KHUSUS ELEVENLABS -->
+      <div id="colApiElevenLabs" style="display:flex; flex-direction:column; gap:5px; padding:7px; border-radius:6px; background:#07131e; border:1.5px solid #1e3a5f; min-width:0; opacity:0.75;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; flex-wrap:wrap;">
+          <label style="margin:0; color:#7dd3fc; font-size:10.5px;">🎙️ 2. ElevenLabs Key</label>
+          <span id="badgeElActivePill" style="display:none; font-size:8.5px; font-weight:800; padding:1px 5px; border-radius:99px; background:#38bdf8; color:#082f49;">AKTIF TTS</span>
+        </div>
+        <div class="row" style="gap:4px;">
+          <input type="password" id="inputElApiKey" style="min-width:0; font-size:11px;" placeholder="sk_... (ElevenLabs)">
+          <button id="btnToggleElKey" class="btn-secondary" style="flex:0 0 auto; padding:4px 6px;" title="Tampilkan/Sembunyikan ElevenLabs Key">👁️</button>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:4px;">
+          <span id="badgeElApiStatus" style="font-size:9.5px; font-weight:700; color:#94a3b8;">Belum Diisi</span>
+          <button id="btnMuatElVoices" class="btn-chip" style="flex:0 0 auto; padding:2px 6px; font-size:9.5px;" title="Muat ulang daftar voice dari akun ElevenLabs">🔄 Voice</button>
+        </div>
+        <small style="color:#94a3b8; font-size:9px; line-height:1.25;">Khusus suara ElevenLabs. Bisa tempel banyak key dipisah koma (<b>,</b>).</small>
+      </div>
     </div>
-    <div class="row">
-      <input type="password" id="inputApiKey" placeholder="Tempel 1 atau beberapa API Key (pisahkan dengan koma)...">
-      <button id="btnToggleKey" class="btn-secondary" style="flex:0 0 auto;" title="Tampilkan/Sembunyikan API Key">👁️</button>
-    </div>
-    <small style="color:#94a3b8; font-size:9.5px;">Tips Anti-Limit: tempel beberapa API Key sekaligus (pisahkan dengan koma <b>,</b>) agar otomatis pindah ke Key berikutnya saat kuota penuh.</small>
   </div>
 
   <div id="statusLog" class="status-box">Siap! Ketik judul, tulis atau tempel naskah panjang, lalu buat suara.</div>
@@ -130,36 +153,123 @@
 
     <div class="sub-panel">
       <strong style="color:#6ee7b7; font-size:11px;">🎙️ Pengaturan Suara &amp; Batch</strong>
-      <div class="grid-2">
-        <div>
-          <label>Karakter suara</label>
-          <select id="selectVoiceName">
-            <optgroup label="Favorit &amp; Tutor (AI Studio)">
-              <option value="Fola" selected>Fola (Default Natural)</option>
-              <option value="Bodi">Bodi (Tutor • Low Pitch, Quiet)</option>
-              <option value="Lumi">Lumi (Tutor • Low Pitch, Warm)</option>
-              <option value="Sola">Sola (Tutor • High Pitch, Gentle)</option>
-            </optgroup>
-            <optgroup label="Commercial &amp; Storyteller">
-              <option value="Koda">Koda (Commercial • Medium-Low)</option>
-              <option value="Nika">Nika (Commercial • Medium, Warm)</option>
-              <option value="Tavi">Tavi (Commercial • Medium-High)</option>
-              <option value="Kira">Kira (Instructional • Confident)</option>
-              <option value="Enzo">Enzo (Storyteller • Narator)</option>
-            </optgroup>
-            <optgroup label="Suara Studio Klasik">
-              <option value="Charon">Charon (Dokumenter Berat)</option>
-              <option value="Puck">Puck (Pria Bertenaga)</option>
-              <option value="Kore">Kore (Wanita Jernih)</option>
-              <option value="Fenrir">Fenrir (Pria Misterius)</option>
-              <option value="Aoede">Aoede (Wanita Storyteller)</option>
-            </optgroup>
-          </select>
+
+      <label style="margin-top:2px;">Engine Voice Over (TTS)</label>
+      <select id="selectTtsEngine" style="border-color:#10b981; font-weight:700;">
+        <option value="gemini" selected>🤖 Google Gemini TTS (Pakai Kolom 1: Gemini Key)</option>
+        <option value="elevenlabs">🎙️ ElevenLabs TTS (Pakai Kolom 2: ElevenLabs Key)</option>
+      </select>
+
+      <!-- PENGATURAN KHUSUS GOOGLE GEMINI TTS -->
+      <div id="boxGeminiVoiceConfig">
+        <div class="grid-2">
+          <div>
+            <label>Karakter suara (Gemini)</label>
+            <select id="selectVoiceName">
+              <optgroup label="Favorit &amp; Tutor (AI Studio)">
+                <option value="Fola" selected>Fola (Default Natural)</option>
+                <option value="Bodi">Bodi (Tutor • Low Pitch, Quiet)</option>
+                <option value="Lumi">Lumi (Tutor • Low Pitch, Warm)</option>
+                <option value="Sola">Sola (Tutor • High Pitch, Gentle)</option>
+              </optgroup>
+              <optgroup label="Commercial &amp; Storyteller">
+                <option value="Koda">Koda (Commercial • Medium-Low)</option>
+                <option value="Nika">Nika (Commercial • Medium, Warm)</option>
+                <option value="Tavi">Tavi (Commercial • Medium-High)</option>
+                <option value="Kira">Kira (Instructional • Confident)</option>
+                <option value="Enzo">Enzo (Storyteller • Narator)</option>
+              </optgroup>
+              <optgroup label="Suara Studio Klasik">
+                <option value="Charon">Charon (Dokumenter Berat)</option>
+                <option value="Puck">Puck (Pria Bertenaga)</option>
+                <option value="Kore">Kore (Wanita Jernih)</option>
+                <option value="Fenrir">Fenrir (Pria Misterius)</option>
+                <option value="Aoede">Aoede (Wanita Storyteller)</option>
+              </optgroup>
+            </select>
+          </div>
+          <div>
+            <label>Custom voice (opsional)</label>
+            <input type="text" id="inputCustomVoice" placeholder="Nama voice lain...">
+          </div>
         </div>
-        <div>
-          <label>Custom voice (opsional)</label>
-          <input type="text" id="inputCustomVoice" placeholder="Nama voice lain...">
+
+        <label style="margin:0;">Preset gaya (memilih voice Gemini yang cocok)</label>
+        <select id="selectStyleSuara">
+          <option value="standar" selected>Standar (tanpa instruksi)</option>
+          <option value="dokumenter_berat">🎬 Dokumenter berat</option>
+          <option value="santai">😎 Santai ngobrol (storytime)</option>
+          <option value="misteri">🕯️ Misteri berbisik</option>
+          <option value="hype">⚡ Hype fakta cepat</option>
+          <option value="tenang">🌙 Tenang &amp; lembut</option>
+        </select>
+        <textarea id="inputStyleTTS" rows="2" readonly style="min-height:40px; font-size:10.5px; color:#94a3b8;"></textarea>
+        <small style="color:#94a3b8; font-size:9.5px;">Preset hanya memilih voice di atas. <b>Tidak ada teks style yang dikirim ke TTS</b> (model akan membacakannya).</small>
+      </div>
+
+      <!-- PENGATURAN KHUSUS ELEVENLABS TTS -->
+      <div id="boxElevenLabsConfig" style="display:none; flex-direction:column; gap:6px; border:1px solid #0284c7; background:#07131e; border-radius:6px; padding:7px;">
+        <strong style="color:#7dd3fc; font-size:10.5px;">🎙️ Konfigurasi Suara &amp; Gaya ElevenLabs</strong>
+
+        <div class="grid-2">
+          <div>
+            <label>Voice ElevenLabs</label>
+            <select id="selectElVoice">
+              <option value="21m00Tcm4TlvDq8ikWAM">Rachel (Narasi Tenang)</option>
+              <option value="pNInz6obpgDQGcFmaJgB">Adam (Pria Berat / Dokumenter)</option>
+              <option value="ErXwobaYiN019PkySvjV">Antoni (Pria Ramah / Storytime)</option>
+              <option value="EXAVITQu4vr4xnSDxMaL">Bella (Wanita Lembut)</option>
+              <option value="TxGEqnHWrfWFTfGW9XjX">Josh (Pria Muda / Kasual)</option>
+              <option value="yoZ06aMxZJJ28mfd3POQ">Sam (Pria Jelas / Explainer)</option>
+            </select>
+          </div>
+          <div>
+            <label>Custom Voice ID (opsional)</label>
+            <input type="text" id="inputElCustomVoiceId" placeholder="Tempel Voice ID lain...">
+          </div>
         </div>
+
+        <div class="grid-2">
+          <div>
+            <label>Model ElevenLabs</label>
+            <select id="selectElModel">
+              <option value="eleven_multilingual_v2" selected>Multilingual v2 (Natural • Terbaik ID)</option>
+              <option value="eleven_v3">Eleven v3 (Paling Ekspresif)</option>
+              <option value="eleven_flash_v2_5">Flash v2.5 (Cepat &amp; Hemat Kuota)</option>
+              <option value="eleven_turbo_v2_5">Turbo v2.5 (Cepat &amp; Seimbang)</option>
+            </select>
+          </div>
+          <div>
+            <label>Preset Gaya ElevenLabs</label>
+            <select id="selectElStylePreset">
+              <option value="standar" selected>⚖️ Standar / Natural</option>
+              <option value="dokumenter_berat">🎬 Dokumenter Berat (Stabil)</option>
+              <option value="santai">😎 Santai Ngobrol (Storytime)</option>
+              <option value="misteri">🕯️ Misteri / Dramatis</option>
+              <option value="hype">⚡ Hype / Fakta Cepat</option>
+              <option value="tenang">🌙 Tenang &amp; Lembut</option>
+              <option value="custom">🎛️ Custom Parameter</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div>
+            <label style="font-size:9.5px;">Stability (0–1)</label>
+            <input type="number" id="inputElStability" value="0.50" min="0" max="1" step="0.05">
+          </div>
+          <div>
+            <label style="font-size:9.5px;">Similarity (0–1)</label>
+            <input type="number" id="inputElSimilarity" value="0.75" min="0" max="1" step="0.05">
+          </div>
+          <div>
+            <label style="font-size:9.5px;">Style Exag. (0–1)</label>
+            <input type="number" id="inputElStyle" value="0.00" min="0" max="1" step="0.05">
+          </div>
+        </div>
+        <label style="display:flex; gap:6px; align-items:center; margin:0; font-size:10px;">
+          <input type="checkbox" id="chkElSpeakerBoost" checked style="width:auto;"> Aktifkan Speaker Boost (suara lebih jernih &amp; tegas)
+        </label>
       </div>
 
       <div class="grid-2">
@@ -172,18 +282,6 @@
           <input type="text" id="inputBatchGap" value="0.35">
         </div>
       </div>
-
-      <label style="margin:0;">Preset gaya (memilih voice yang cocok)</label>
-      <select id="selectStyleSuara">
-        <option value="standar" selected>Standar (tanpa instruksi)</option>
-        <option value="dokumenter_berat">🎬 Dokumenter berat</option>
-        <option value="santai">😎 Santai ngobrol (storytime)</option>
-        <option value="misteri">🕯️ Misteri berbisik</option>
-        <option value="hype">⚡ Hype fakta cepat</option>
-        <option value="tenang">🌙 Tenang &amp; lembut</option>
-      </select>
-      <textarea id="inputStyleTTS" rows="2" readonly style="min-height:40px; font-size:10.5px; color:#94a3b8;"></textarea>
-      <small style="color:#94a3b8; font-size:9.5px;">Preset hanya memilih voice di atas. <b>Tidak ada teks style yang dikirim ke TTS</b> (model akan membacakannya).</small>
 
       <label style="margin:0;">Kamus pelafalan (satu per baris: asli = ucapan)</label>
       <textarea id="inputKamus" rows="4" style="min-height:70px; font-size:11px;"># Hanya memengaruhi suara. naskah.txt tetap teks asli.
