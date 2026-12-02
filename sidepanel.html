@@ -9,7 +9,7 @@
   <div class="top-brand-bar">
     <div class="brand-title">
       <span class="brand-logo">TTS</span>
-      <span>SOTA TTS Flow <small style="color:#6ee7b7;font-weight:700;">v1.2 + ElevenLabs</small></span>
+      <span>SOTA TTS Flow <small style="color:#6ee7b7;font-weight:700;">v1.3 + Auto-Leveler</small></span>
     </div>
     <button id="btnToggleApiDrawer" class="btn-chip" title="Pengaturan API Key">🔑 API Key</button>
   </div>
@@ -326,6 +326,39 @@ dll = dan lain-lain</textarea>
       <div>
         <label>Jeda dibiarkan sampai (dtk)</label>
         <input type="text" id="inputMinSilence" value="0.30">
+      </div>
+    </div>
+
+
+    <!-- 0. PENYAMARATAAN SUARA (AUTO-LEVELER ANTI NAIK-TURUN) -->
+    <div class="sub-panel" style="border-color:#0ea5e9; background:#07131a;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+        <strong style="color:#38bdf8; font-size:11px;">🎚️ Penyamarataan Suara (Auto-Leveler):</strong>
+        <span id="badgeLoudnessInfo" style="font-family:Consolas,monospace; font-size:9.5px; color:#7dd3fc;">Aktif • Target -16 dB</span>
+      </div>
+      <label style="display:flex; gap:6px; align-items:center; margin:0; font-size:10.5px; color:#e2e8f0;">
+        <input type="checkbox" id="chkAutoLevelVoice" checked style="width:auto;">
+        Ratakan volume otomatis (per-batch &amp; master, anti naik-turun)
+      </label>
+      <div class="grid-2">
+        <div>
+          <label style="font-size:10px;">Target Loudness</label>
+          <select id="selectTargetLoudness" style="padding:5px 7px; font-size:11px;">
+            <option value="-18">-18 dB (Tenang / Podcast)</option>
+            <option value="-16" selected>-16 dB (Standar YouTube)</option>
+            <option value="-14">-14 dB (Lantang / Shorts)</option>
+          </select>
+        </div>
+        <div>
+          <label style="font-size:10px;">Mode Penyamarataan</label>
+          <select id="selectLevelerMode" style="padding:5px 7px; font-size:11px;">
+            <option value="dynamic" selected>Penuh (Batch + Dinamis Halus)</option>
+            <option value="batch">Per-Batch Saja (Statis)</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <button id="btnApplyLeveler" class="btn-secondary" type="button" style="border-color:#38bdf8; color:#7dd3fc; padding:5px 8px; font-size:10.5px;">🎚️ Ratakan Suara Sekarang</button>
       </div>
     </div>
 

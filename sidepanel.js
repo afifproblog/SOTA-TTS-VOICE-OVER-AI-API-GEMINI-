@@ -1,4 +1,4 @@
-// sidepanel.js - SOTA TTS Cepat v1.2 (Gemini + ElevenLabs Voice & Style + Long-Script + Per-Batch Trim/Retry + Mid-Audio Glitch Cutter)
+// sidepanel.js - SOTA TTS Cepat v1.3 (Gemini + ElevenLabs + Auto-Leveler Penyamarataan Volume + Long-Script + Per-Batch Trim/Retry + Mid-Audio Glitch Cutter)
 // Model AI Gemini TIDAK diubah: teks = gemini-3.5-flash-lite, suara = gemini-3.8-flash-tts.
 const state = {
   researchSourceMode: 'gemini_only', // 'gemini_only' | 'wiki_news' | 'wiki_only' | 'news_only'
@@ -368,7 +368,7 @@ chrome.storage?.local.get(
     'geminiApiKey', 'elevenLabsApiKey', 'savedTtsEngine',
     'savedElVoice', 'savedElModel', 'savedElStylePreset',
     'savedElStability', 'savedElSimilarity', 'savedElStyle', 'savedElSpeakerBoost',
-    'savedJudul', 'savedNaskah', 'savedVoice', 'savedResearchMode', 'savedChunkSize', 'savedBatchGap'
+    'savedJudul', 'savedNaskah', 'savedVoice', 'savedResearchMode', 'savedChunkSize', 'savedBatchGap', 'savedAutoLevelVoice', 'savedTargetLoudness', 'savedLevelerMode'
   ],
   (res) => {
     if (res.geminiApiKey) document.getElementById('inputApiKey').value = res.geminiApiKey;
@@ -409,6 +409,16 @@ chrome.storage?.local.get(
     if (res.savedBatchGap && document.getElementById('inputBatchGap')) {
       document.getElementById('inputBatchGap').value = res.savedBatchGap;
     }
+    if (typeof res.savedAutoLevelVoice === 'boolean' && document.getElementById('chkAutoLevelVoice')) {
+      document.getElementById('chkAutoLevelVoice').checked = res.savedAutoLevelVoice;
+    }
+    if (res.savedTargetLoudness && document.getElementById('selectTargetLoudness')) {
+      document.getElementById('selectTargetLoudness').value = String(res.savedTargetLoudness);
+    }
+    if (res.savedLevelerMode && document.getElementById('selectLevelerMode')) {
+      document.getElementById('selectLevelerMode').value = res.savedLevelerMode;
+    }
+    updateBadgeLoudnessIdle();
 
     sinkronkanTombolModeRisetUI();
     sinkronkanUiEngineTts();
@@ -1259,6 +1269,260 @@ function hapusRentangTengahFloat32(sourceSamples, sampleRate, startSec, endSec) 
   return out;
 }
 
+// ==================== PENYAMARATAAN SUARA (AUTO-LEVELER + LOOKAHEAD LIMITER) ====================
+function ambilPengaturanLeveler() {
+  const enabled = document.getElementById('chkAutoLevelVoice')?.checked !== false;
+  const rawDb = parseFloat(document.getElementById('selectTargetLoudness')?.value || '-16');
+  const targetDb = isNaN(rawDb) ? -16 : Math.max(-24, Math.min(-10, rawDb));
+  const mode = document.getElementById('selectLevelerMode')?.value || 'dynamic';
+  return { enabled, targetDb, mode };
+}
+
+function simpanPengaturanLeveler() {
+  const cfg = ambilPengaturanLeveler();
+  chrome.storage?.local.set({
+    savedAutoLevelVoice: cfg.enabled,
+    savedTargetLoudness: String(cfg.targetDb),
+    savedLevelerMode: cfg.mode
+  });
+}
+
+function updateBadgeLoudnessIdle() {
+  const el = document.getElementById('badgeLoudnessInfo');
+  if (!el) return;
+  const cfg = ambilPengaturanLeveler();
+  if (!cfg.enabled) {
+    el.textContent = 'Nonaktif (Volume Asli)';
+    el.style.color = '#94a3b8';
+  } else {
+    el.textContent = `Aktif • Target ${cfg.targetDb} dB (${cfg.mode === 'dynamic' ? 'Dinamis' : 'Per-Batch'})`;
+    el.style.color = '#7dd3fc';
+  }
+}
+
+function ukurLoudnessAudio(samples, sampleRate = 24000) {
+  const n = samples ? samples.length : 0;
+  if (n < 240) return { activeRmsDb: -60, peakDb: -60, spreadDb: 0 };
+
+  const fl = Math.max(120, Math.floor(sampleRate * 0.02));
+  const nf = Math.ceil(n / fl);
+  const fRms = new Float32Array(nf);
+  let peak = 1e-6;
+
+  for (let f = 0; f < nf; f++) {
+    const s = f * fl;
+    const e = Math.min(n, s + fl);
+    let sumSq = 0;
+    for (let i = s; i < e; i++) {
+      const v = samples[i];
+      const av = Math.abs(v);
+      if (av > peak) peak = av;
+      sumSq += v * v;
+    }
+    fRms[f] = Math.sqrt(sumSq / Math.max(1, e - s));
+  }
+
+  let activeSqSum = 0;
+  let activeCount = 0;
+  for (let f = 0; f < nf; f++) {
+    if (fRms[f] >= 0.012) {
+      activeSqSum += fRms[f] * fRms[f];
+      activeCount++;
+    }
+  }
+  const activeRms = activeCount > 0 ? Math.sqrt(activeSqSum / activeCount) : 1e-6;
+  const activeRmsDb = 20 * Math.log10(Math.max(activeRms, 1e-6));
+  const peakDb = 20 * Math.log10(Math.max(peak, 1e-6));
+
+  const durSec = n / sampleRate;
+  const winSec = durSec >= 45 ? 15 : Math.max(3, Math.floor(durSec / 3));
+  const winFrames = Math.max(10, Math.floor(winSec / 0.02));
+  let minWinDb = Infinity;
+  let maxWinDb = -Infinity;
+  let validWins = 0;
+
+  for (let startF = 0; startF < nf; startF += winFrames) {
+    const endF = Math.min(nf, startF + winFrames);
+    let wSq = 0;
+    let wCnt = 0;
+    for (let f = startF; f < endF; f++) {
+      if (fRms[f] >= 0.012) {
+        wSq += fRms[f] * fRms[f];
+        wCnt++;
+      }
+    }
+    if (wCnt >= 8) {
+      const wDb = 20 * Math.log10(Math.sqrt(wSq / wCnt));
+      if (wDb < minWinDb) minWinDb = wDb;
+      if (wDb > maxWinDb) maxWinDb = wDb;
+      validWins++;
+    }
+  }
+
+  const spreadDb = validWins >= 2 ? Math.max(0, maxWinDb - minWinDb) : 0;
+  return { activeRmsDb, peakDb, spreadDb };
+}
+
+function terapkanLookaheadLimiter(samples, sampleRate = 24000, ceilingDb = -1.0) {
+  const n = samples.length;
+  if (n < 64) return samples;
+  const ceiling = Math.pow(10, ceilingDb / 20);
+
+  const lfl = Math.max(24, Math.floor(sampleRate * 0.002));
+  const lnf = Math.ceil(n / lfl);
+  const blkPk = new Float32Array(lnf);
+  let hasOver = false;
+
+  for (let k = 0; k < lnf; k++) {
+    const s = k * lfl;
+    const e = Math.min(n, s + lfl);
+    let pk = 0;
+    for (let i = s; i < e; i++) {
+      const av = Math.abs(samples[i]);
+      if (av > pk) pk = av;
+    }
+    blkPk[k] = pk;
+    if (pk > ceiling) hasOver = true;
+  }
+
+  if (hasOver) {
+    const envB = new Float32Array(lnf);
+    const rel = Math.exp(-1.0 / 30.0);
+    let cur = 0;
+    for (let k = 0; k < lnf; k++) {
+      const laPk = Math.max(
+        blkPk[k],
+        k + 1 < lnf ? blkPk[k + 1] : 0,
+        k + 2 < lnf ? blkPk[k + 2] : 0
+      );
+      if (laPk > cur) cur = laPk;
+      else cur = cur * rel + laPk * (1 - rel);
+      envB[k] = cur;
+    }
+
+    const blkG = new Float32Array(lnf);
+    for (let k = 0; k < lnf; k++) {
+      blkG[k] = envB[k] > ceiling ? ceiling / Math.max(envB[k], 1e-6) : 1.0;
+    }
+
+    for (let k = 0; k < lnf; k++) {
+      const s = k * lfl;
+      const e = Math.min(n, s + lfl);
+      const g0 = blkG[k];
+      const g1 = k + 1 < lnf ? blkG[k + 1] : g0;
+      const span = Math.max(1, e - s);
+      for (let i = s; i < e; i++) {
+        samples[i] *= g0 + ((g1 - g0) * (i - s)) / span;
+      }
+    }
+  }
+
+  const kneeLim = ceiling * 0.96;
+  const headroom = Math.max(1e-5, ceiling - kneeLim);
+  for (let i = 0; i < n; i++) {
+    const v = samples[i];
+    const av = Math.abs(v);
+    if (av > kneeLim) {
+      const sign = v < 0 ? -1 : 1;
+      samples[i] = sign * (kneeLim + headroom * Math.tanh((av - kneeLim) / headroom));
+    }
+  }
+  return samples;
+}
+
+function ratakanLoudnessAudio(inputSamples, sampleRate = 24000, targetDb = -16.0, mode = 'dynamic', ceilingDb = -1.0) {
+  const n = inputSamples ? inputSamples.length : 0;
+  if (n < 480) return new Float32Array(inputSamples || 0);
+
+  const out = new Float32Array(inputSamples);
+  const targetRms = Math.pow(10, targetDb / 20);
+  const minG = Math.pow(10, -9.0 / 20);
+  const maxG = Math.pow(10, 12.0 / 20);
+
+  const fl = Math.max(120, Math.floor(sampleRate * 0.02));
+  const nf = Math.ceil(n / fl);
+  const fRms = new Float32Array(nf);
+  for (let f = 0; f < nf; f++) {
+    const s = f * fl;
+    const e = Math.min(n, s + fl);
+    let sumSq = 0;
+    for (let i = s; i < e; i++) {
+      const v = out[i];
+      sumSq += v * v;
+    }
+    fRms[f] = Math.sqrt(sumSq / Math.max(1, e - s));
+  }
+
+  const step = Math.max(1, Math.floor(nf / 2000));
+  const samplePool = [];
+  for (let f = 0; f < nf; f += step) samplePool.push(fRms[f]);
+  samplePool.sort((a, b) => a - b);
+  const p90 = samplePool[Math.min(samplePool.length - 1, Math.floor(samplePool.length * 0.9))] || 0.05;
+  const gate = Math.max(0.008, Math.min(0.025, p90 * 0.08));
+
+  const isSpeech = new Uint8Array(nf);
+  let globSq = 0;
+  let globCnt = 0;
+  for (let f = 0; f < nf; f++) {
+    if (fRms[f] >= gate) {
+      isSpeech[f] = 1;
+      globSq += fRms[f] * fRms[f];
+      globCnt++;
+    }
+  }
+  if (globCnt === 0) return out;
+
+  const globalRms = Math.sqrt(globSq / globCnt);
+  if (globalRms < 1e-5) return out;
+  const staticGain = Math.min(maxG, Math.max(minG, targetRms / globalRms));
+
+  if (mode === 'batch' || nf < 60) {
+    for (let i = 0; i < n; i++) out[i] *= staticGain;
+    return terapkanLookaheadLimiter(out, sampleRate, ceilingDb);
+  }
+
+  const csumSq = new Float64Array(nf + 1);
+  const csumCnt = new Float64Array(nf + 1);
+  for (let f = 0; f < nf; f++) {
+    const spFlag = isSpeech[f];
+    csumSq[f + 1] = csumSq[f] + (spFlag ? fRms[f] * fRms[f] : 0);
+    csumCnt[f + 1] = csumCnt[f] + spFlag;
+  }
+
+  const halfWin = 75;
+  const desiredGain = new Float32Array(nf);
+  const strength = 0.92;
+  for (let f = 0; f < nf; f++) {
+    const a = Math.max(0, f - halfWin);
+    const b = Math.min(nf, f + halfWin + 1);
+    const cnt = csumCnt[b] - csumCnt[a];
+    const locRms = cnt >= 5 ? Math.sqrt((csumSq[b] - csumSq[a]) / cnt) : globalRms;
+    const rawG = Math.min(maxG, Math.max(minG, targetRms / Math.max(locRms, 1e-5)));
+    desiredGain[f] = staticGain * (1 - strength) + rawG * strength;
+  }
+
+  const alpha = 0.08;
+  for (let f = 1; f < nf; f++) {
+    desiredGain[f] = desiredGain[f - 1] + alpha * (desiredGain[f] - desiredGain[f - 1]);
+  }
+  for (let f = nf - 2; f >= 0; f--) {
+    desiredGain[f] = desiredGain[f + 1] + alpha * (desiredGain[f] - desiredGain[f + 1]);
+  }
+
+  for (let f = 0; f < nf; f++) {
+    const s = f * fl;
+    const e = Math.min(n, s + fl);
+    const g0 = desiredGain[f];
+    const g1 = f + 1 < nf ? desiredGain[f + 1] : g0;
+    const span = Math.max(1, e - s);
+    for (let i = s; i < e; i++) {
+      out[i] *= g0 + ((g1 - g0) * (i - s)) / span;
+    }
+  }
+
+  return terapkanLookaheadLimiter(out, sampleRate, ceilingDb);
+}
+
 function mergeArrays(arrList) {
   const total = arrList.reduce((acc, a) => acc + a.length, 0);
   const out = new Float32Array(total);
@@ -1668,7 +1932,10 @@ function unduhUrl(url, nama) {
 }
 
 function ambilSampelBatchTerpotong(b) {
-  return potongSampelAudioManualMs(b.trimmedSamples, state.sampleRate, b.trimStartMs || 0, b.trimEndMs || 0, false);
+  const cut = potongSampelAudioManualMs(b.trimmedSamples, state.sampleRate, b.trimStartMs || 0, b.trimEndMs || 0, false);
+  const lvl = ambilPengaturanLeveler();
+  if (!lvl.enabled || cut.length < 480) return cut;
+  return ratakanLoudnessAudio(cut, state.sampleRate || 24000, lvl.targetDb, 'batch', -1.0);
 }
 
 function rebuildMasterFromBatches(tampilkanLog = false) {
@@ -1733,6 +2000,30 @@ function terapkanSemuaPotonganMasterUI(tampilkanLog = true) {
     hasil = hapusRentangTengahFloat32(hasil, sr, cut.startSec, cut.endSec);
   }
 
+  const lvl = ambilPengaturanLeveler();
+  const rawRefSamples = state.rawSamples && state.rawSamples.length > 480 ? state.rawSamples : hasil;
+  const ukurSebelum = ukurLoudnessAudio(rawRefSamples, sr);
+
+  if (lvl.enabled && hasil.length >= 480) {
+    if (lvl.mode === 'dynamic' || state.batches.length === 0) {
+      hasil = ratakanLoudnessAudio(hasil, sr, lvl.targetDb, lvl.mode, -1.0);
+    } else {
+      hasil = terapkanLookaheadLimiter(hasil, sr, -1.0);
+    }
+  }
+
+  const ukurSesudah = ukurLoudnessAudio(hasil, sr);
+  const badgeLvl = document.getElementById('badgeLoudnessInfo');
+  if (badgeLvl) {
+    if (lvl.enabled) {
+      badgeLvl.textContent = `Rata ✓ Sebaran ${ukurSebelum.spreadDb.toFixed(1)}→${ukurSesudah.spreadDb.toFixed(1)} dB • Avg ${ukurSesudah.activeRmsDb.toFixed(1)} dB`;
+      badgeLvl.style.color = '#34d399';
+    } else {
+      badgeLvl.textContent = `Off • Sebaran ${ukurSesudah.spreadDb.toFixed(1)} dB • Avg ${ukurSesudah.activeRmsDb.toFixed(1)} dB`;
+      badgeLvl.style.color = '#fbbf24';
+    }
+  }
+
   state.trimmedAudioBlob = float32ArrayToWavBlob(hasil, sr);
   state.trimmedAudioDuration = hasil.length / sr;
   const baseDur = state.baseSilenceTrimmedSamples.length / sr;
@@ -1752,7 +2043,8 @@ function terapkanSemuaPotonganMasterUI(tampilkanLog = true) {
   if (info) {
     const midNote = state.middleCuts.length > 0 ? ` • ${state.middleCuts.length} potong tengah` : '';
     const batchNote = state.batches.length > 1 ? ` • ${state.batches.length} batch` : '';
-    info.textContent = `${state.voiceTerakhir || 'Audio'} • ${state.trimmedAudioDuration.toFixed(2)} dtk${batchNote}${midNote}`;
+    const lvlNote = lvl.enabled ? ` • 🎚️ ${lvl.targetDb}dB` : '';
+    info.textContent = `${state.voiceTerakhir || 'Audio'} • ${state.trimmedAudioDuration.toFixed(2)} dtk${batchNote}${lvlNote}${midNote}`;
   }
 
   renderMidCutTags();
@@ -1995,6 +2287,33 @@ document.getElementById('btnResetTrimMs')?.addEventListener('click', () => {
   if (document.getElementById('inputTrimEndMs')) document.getElementById('inputTrimEndMs').value = '0';
   terapkanSemuaPotonganMasterUI(true);
 });
+
+// ==================== KONTROL PENYAMARATAAN SUARA (AUTO-LEVELER) ====================
+function jalankanPerataanUlangUI() {
+  simpanPengaturanLeveler();
+  updateBadgeLoudnessIdle();
+  const cfg = ambilPengaturanLeveler();
+  if (state.batches.length > 0) {
+    rebuildMasterFromBatches(false);
+    setLog(cfg.enabled
+      ? `🎚️ Suara ${state.batches.length} batch + master diratakan ke ${cfg.targetDb} dB (${cfg.mode === 'dynamic' ? 'Penuh Dinamis' : 'Per-Batch'}).`
+      : 'ℹ️ Penyamarataan suara dimatikan (volume asli dikembalikan).');
+  } else if (state.baseSilenceTrimmedSamples && state.baseSilenceTrimmedSamples.length > 0) {
+    terapkanSemuaPotonganMasterUI(false);
+    setLog(cfg.enabled
+      ? `🎚️ Suara audio lokal diratakan ke ${cfg.targetDb} dB (${cfg.mode === 'dynamic' ? 'Dinamis Halus' : 'Statis'}).`
+      : 'ℹ️ Penyamarataan suara dimatikan (volume asli dikembalikan).');
+  } else {
+    setLog(cfg.enabled
+      ? `🎚️ Auto-Leveler aktif (Target ${cfg.targetDb} dB) — akan otomatis meratakan suara saat generate/muat WAV.`
+      : 'ℹ️ Auto-Leveler dimatikan.');
+  }
+}
+
+['chkAutoLevelVoice', 'selectTargetLoudness', 'selectLevelerMode'].forEach((id) => {
+  document.getElementById(id)?.addEventListener('change', jalankanPerataanUlangUI);
+});
+document.getElementById('btnApplyLeveler')?.addEventListener('click', jalankanPerataanUlangUI);
 
 document.getElementById('btnPotongJeda')?.addEventListener('click', () => {
   if (!state.rawSamples && state.batches.length === 0) return setLog('⚠️ Buat suara VO atau muat audio dulu!');
