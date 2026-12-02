@@ -24,8 +24,8 @@ Mengatasi masalah klasik VO panjang multi-batch di mana satu batch/kalimat terde
 * **Kolom 1 — Google Gemini API Key:** Khusus penulisan naskah (`gemini-3.5-flash-lite`) dan suara Gemini (`gemini-3.8-flash-tts`), mendukung rotasi multi-key dipisah koma (`,`).
 * **Kolom 2 — ElevenLabs API Key:** Khusus suara ElevenLabs (`eleven_multilingual_v2`, `eleven_v3`, `eleven_flash_v2_5`, `eleven_turbo_v2_5`), pemuatan otomatis daftar *Cloned/Premade Voices*, preset gaya (*Stability*, *Similarity*, *Style*, *Speaker Boost*), serta rotasi multi-key tanpa saling mengunci dengan Gemini.
 ### 🔐 LINK API Key (Gemini & ElevenLabs)
-https://aistudio.google.com/api-keys
-https://elevenlabs.io/app/developers/api-keys
+* https://aistudio.google.com/api-keys
+  https://elevenlabs.io/app/developers/api-keys
 
 
 ### ✂️ Audio DSP Engine & Bedah Glitch (100% Client-Side)
